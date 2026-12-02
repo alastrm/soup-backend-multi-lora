@@ -1,0 +1,9 @@
+harness/
+quick/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+solution/artifacts/
+solution/.cache/
+*.log
