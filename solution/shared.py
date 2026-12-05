@@ -408,11 +408,14 @@ def worker_main(index,device,model_path,pad_id,artifact_dir,commands,events):
     pending=deque()
     export_limit=int(float(os.getenv('SOUP_EXPORT_QUEUE_GIB','.5'))*2**30)
     try:
-        if device.startswith('cuda'): torch.cuda.set_device(torch.device(device))
-        backend=os.getenv('SOUP_COMPUTE_BACKEND','stable')
+        if device.startswith('cuda'):
+            torch.cuda.set_device(torch.device(device))
+            fraction=os.getenv('SOUP_CUDA_MEMORY_FRACTION', '.8' if os.name=='nt' else '1')
+            torch.cuda.set_per_process_memory_fraction(float(fraction),torch.device(device))
+        backend=os.getenv('SOUP_COMPUTE_BACKEND','auto')
         engine_class=SharedEngine
         extra={}
-        if backend in {'auto','native','flat','packed'}:
+        if backend in {'auto','native','flat'}:
             from solution.flat import FlatEngine
             engine_class=FlatEngine
             if backend!='flat' and device.startswith('cuda'):
@@ -426,9 +429,6 @@ def worker_main(index,device,model_path,pad_id,artifact_dir,commands,events):
                     if backend!='auto': raise
                     import logging
                     logging.getLogger(__name__).warning('native CUDA unavailable; using flat torch routing: %s',exc)
-            if backend=='packed':
-                from solution.packed import PackedEngine
-                engine_class=PackedEngine
         elif backend!='stable': raise ValueError('unknown SOUP_COMPUTE_BACKEND')
         engine = engine_class.load(model_path,device,pad_id=pad_id,artifact_dir=artifact_dir,
             token_budget=int(os.environ['SOUP_MICRO_TOKENS']) if 'SOUP_MICRO_TOKENS' in os.environ else None,
@@ -437,7 +437,8 @@ def worker_main(index,device,model_path,pad_id,artifact_dir,commands,events):
         engine.warmup()
         info={'backend':type(engine).__name__,'fused_norm':bool(extra.get('fuse_norm',False)),
               'turing_sdpa':getattr(engine,'turing_sdpa',False),'pad_multiple':getattr(engine,'pad_multiple',1),
-              'kernel_target':'compute_75' if type(engine).__name__ in {'NativeEngine','PackedEngine'} else None}
+              'zero_b_fastpath':getattr(engine,'zero_b_fastpath',False),
+              'kernel_target':'compute_75' if type(engine).__name__=='NativeEngine' else None}
         events.put({'kind':'ready','worker':index,'metrics':{**engine.metrics,**info}})
     except Exception:
         events.put({'kind':'startup_error','worker':index,'error':traceback.format_exc()}); return

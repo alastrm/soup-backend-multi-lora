@@ -35,9 +35,6 @@ def main():
         classes['native']=functools.partial(NativeEngine,fuse_norm=False,zero_b=False)
         classes['native_norm']=functools.partial(NativeEngine,fuse_norm=True,zero_b=False)
         classes['native_zero']=functools.partial(NativeEngine,fuse_norm=True,zero_b=True)
-    if 'packed' in args.variants.split(','):
-        from solution.packed import PackedEngine
-        classes['packed']=functools.partial(PackedEngine,fuse_norm=True,zero_b=False)
     base=AutoModelForCausalLM.from_pretrained(prepare_model(),local_files_only=True,
         dtype=torch.float16,attn_implementation='sdpa').to('cuda:0')
     records=[]

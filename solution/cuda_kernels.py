@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 import torch
 from solution.cuda_math import SOURCE as MATH_SOURCE
-from solution.cuda_packing import SOURCE as PACKING_SOURCE
 
 
 SOURCE=r'''
@@ -121,7 +120,7 @@ class Kernels:
         self.driver.cuModuleGetFunction.argtypes=[C.POINTER(C.c_void_p),C.c_void_p,C.c_char_p]
         self.driver.cuLaunchKernel.argtypes=[C.c_void_p,*([C.c_uint]*7),C.c_void_p,C.POINTER(C.c_void_p),C.c_void_p]
         program=C.c_void_p()
-        self.check(n.nvrtcCreateProgram(C.byref(program),(SOURCE+MATH_SOURCE+PACKING_SOURCE).encode(),b'lora.cu',0,None,None),'create')
+        self.check(n.nvrtcCreateProgram(C.byref(program),(SOURCE+MATH_SOURCE).encode(),b'lora.cu',0,None,None),'create')
         try:
             opts=(C.c_char_p*3)(b'--gpu-architecture=compute_75',b'--std=c++14',b'--fmad=false')
             result=n.nvrtcCompileProgram(program,len(opts),opts)
@@ -139,7 +138,7 @@ class Kernels:
             self.check(self.driver.cuModuleLoadData(C.byref(self.module),ptx),'load_ptx')
             del context_marker
         self.functions={}
-        for name in ('pack_lora','reduce_lora','rms_forward','rms_backward','group_gather','group_scatter'):
+        for name in ('pack_lora','reduce_lora','rms_forward','rms_backward'):
             function=C.c_void_p()
             self.check(self.driver.cuModuleGetFunction(C.byref(function),self.module,name.encode()),name)
             self.functions[name]=function
@@ -167,14 +166,6 @@ class Kernels:
         self.check(self.driver.cuLaunchKernel(self.functions[name],rows,1,1,threads,1,1,0,
             C.c_void_p(stream),parameters,None),name)
 
-    def group(self,name,tensors,count,length,width,scale=1.,add_base=None):
-        arguments=[C.c_void_p(t.data_ptr()) for t in tensors]
-        arguments+=[C.c_int(v) for v in (count,length,width)]+[C.c_float(scale)]
-        if add_base is not None: arguments.append(C.c_int(add_base))
-        parameters=(C.c_void_p*len(arguments))(*[C.addressof(a) for a in arguments])
-        blocks=min(65535,(count*length*width+255)//256)
-        self.check(self.driver.cuLaunchKernel(self.functions[name],blocks,1,1,256,1,1,0,
-            C.c_void_p(torch.cuda.current_stream(self.device).cuda_stream),parameters,None),name)
 
 
 _CACHE={}

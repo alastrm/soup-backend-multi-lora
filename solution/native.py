@@ -84,7 +84,7 @@ class NativeEngine(FlatEngine):
     def __init__(self,*args,fuse_norm=None,zero_b=None,**kwargs):
         super().__init__(*args,**kwargs)
         self.kernels=get_kernels(self.device) if self.device.type=='cuda' else None
-        self.zero_b_fastpath=os.getenv('SOUP_ZERO_B_FASTPATH','0')=='1' if zero_b is None else zero_b
+        self.zero_b_fastpath=os.getenv('SOUP_ZERO_B_FASTPATH','1')=='1' if zero_b is None else zero_b
         repeat=os.getenv('SOUP_TURING_SDPA','auto')
         self.turing_sdpa=self.kernels is not None and (repeat=='1' or repeat=='auto' and (
             torch.cuda.get_device_capability(self.device)[0]<8 or
@@ -93,7 +93,7 @@ class NativeEngine(FlatEngine):
         if self.turing_sdpa:
             from solution.attention import install_turing_sdpa
             install_turing_sdpa(self.base)
-        if self.kernels is not None and (os.getenv('SOUP_FUSED_NORM','0')=='1' if fuse_norm is None else fuse_norm):
+        if self.kernels is not None and (os.getenv('SOUP_FUSED_NORM','1')=='1' if fuse_norm is None else fuse_norm):
             from solution.fused_norm import install_norms
             install_norms(self.base,self.kernels)
         self.layouts={}
@@ -193,3 +193,17 @@ class NativeEngine(FlatEngine):
             session=self.sessions[name]
             if session.params[0].grad is None: session.params[0].grad=torch.zeros_like(session.params[0])
             self._bind(session)
+
+    def warmup(self):
+        from solution.contracts import ALL_TARGETS
+        row=dict(input_ids=[1]*16,labels=[-100]*8+[1]*8,attention_mask=[1]*16,answer_tokens=8)
+        for i,(rank,epochs) in enumerate(((4,2),(8,3))):
+            spec=dict(tier='batch',lora=dict(r=rank,alpha=2*rank,targets=sorted(ALL_TARGETS)),
+                train=dict(seed=i,lr=.0001,epochs=epochs,batch_size=1))
+            self.add('warm'+str(i),dict(spec=spec,rows=[row]))
+        # Mixed zero-B, mixed nonzero-B and single nonzero-B CUDA paths all run
+        # before readiness, including norm/backward/optimizer kernels.
+        while self.sessions: self.advance(list(self.sessions))
+        for key in self.metrics: self.metrics[key]=0
+        self.shared_jobs.clear()
+        if self.device.type=='cuda': torch.cuda.synchronize(self.device)

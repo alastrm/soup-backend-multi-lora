@@ -61,7 +61,7 @@ def val_loss(engine,name,rows):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--device',default='cpu')
-    parser.add_argument('--engine',choices=['stable','flat','native','packed'],default='stable')
+    parser.add_argument('--engine',choices=['stable','flat','native'],default='stable')
     args = parser.parse_args()
     global SharedEngine
     if args.engine=='native':
@@ -70,9 +70,6 @@ def main():
     elif args.engine=='flat':
         from solution.flat import FlatEngine
         SharedEngine=FlatEngine
-    elif args.engine=='packed':
-        from solution.packed import PackedEngine
-        SharedEngine=PackedEngine
     torch.set_num_threads(2)
     with tempfile.TemporaryDirectory() as directory:
         # Compare actual derivatives, not merely exported weights or final status.
