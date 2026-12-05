@@ -3,6 +3,7 @@ import csv
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 import statistics
 
@@ -19,11 +20,12 @@ def main():
             'api':'PASS','quality':'PASS','isolation':'PASS'},
         'stable_archive_sha256':hashlib.sha256((root/'solution-stable-1.7018.zip').read_bytes()).hexdigest()}
     paths={
-        'final_ab':'quick/competitive-final-ab.json',
+        'candidate_selector_ab':'quick/competitive-final-ab.json',
         'major_ab':'quick/competitive-major-ab.json',
         'real_major_ab':'quick/competitive-real-major-ab.json',
         'budget_ab':'quick/competitive-budget-ab.json',
         'final_default_ab':'quick/competitive-default-ab.json',
+        'real_default_ab':'quick/competitive-real-default-ab.json',
         'phase_stable':'quick/competitive-profile.json',
         'phase_native':'quick/competitive-profile-native.json',
         'operator_counts':'quick/competitive-launches.json',
@@ -39,11 +41,14 @@ def main():
         'export_precision':'quick/competitive-final-precision/export-precision.json',
         'extreme_subset_including_failed_one_job_mean':'quick/competitive-extremes-quality/report.json',
         'burst_before_selector':'quick/competitive-burst-quality/report.json',
-        'burst_final_selector':'quick/competitive-final-burst/report.json',
+        'burst_rejected_selector':'quick/competitive-final-burst/report.json',
         'regression_attempts':'quick/competitive-regression/results.json',
+        'package':'quick/competitive-package.json',
     }
     for label,path in paths.items(): report[label]={'source':path,'data':load(path)}
     report['latest_regression']={r['gate']:r for r in report['regression_attempts']['data']}
+    unit=(root/'quick/competitive-regression/unit.log').read_text(encoding='utf-8')
+    report['unit_test_count']=int(re.search(r'Ran (\d+) tests',unit).group(1))
     reference=load('harness/reference.json'); bounds=[]
     for name,hours,ratio in zip(('steady','burst','hetero','tiny'),(.1446,.1852,.2068,.1066),(1.5189,2.631,1.1292,1.8587)):
         arrivals=[v['arrival_s'] for v in reference['jobs'].values() if v['scenario']==name]

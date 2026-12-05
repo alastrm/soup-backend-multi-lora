@@ -474,8 +474,8 @@ avoid allocating hundreds of leaf-gradient views at each logical step.
 Frozen RMSNorm uses fused forward/backward with FP32 statistics and the original
 FP16 rounding boundaries. Fresh zero-initialized B permits an exact first-step
 shortcut: compute gB, omit zero delta/gA/gX; weight decay and every optimizer update
-still run. The selector groups rows of the same current logical step more densely
-within length/fast/aging constraints; it never moves a row between optimizer steps.
+still run. The passed row selector and GPU dispatcher are retained; an alternative
+step-dense selector was measured and rejected on real request data below.
 
 On Turing, HF's GQA SDPA dispatch can fall back to quadratic math attention when
 FlashAttention is absent. Explicit KV-head expansion keeps PyTorch memory-efficient
@@ -497,23 +497,31 @@ is selected explicitly for CUDA launches. Two actual GPUs were not available.
 
 ### Controlled final A/B
 
-`quick/competitive-final-ab.json`; median of three alternating repeats, seconds.
+`quick/competitive-default-ab.json`; median of three alternating repeats, seconds.
 Both variants' decoder/optimizer/snapshot work is included. Export serialization
 is covered separately by the real HTTP and ENOSPC tests.
 
 | Synthetic workload | Passed engine | Optimized engine | Local speedup | Peak allocated GiB, before → after |
 |---|---:|---:|---:|---:|
-| Uniform: 4 users, r16 all-linear, ~128 tokens | 2.2490 | 1.4162 | 1.588× | 4.461 → 3.807 |
-| Heterogeneous: r4/8/32/64, qv/attention/all, 96–256 tokens | 2.9460 | 2.0000 | 1.473× | 5.282 → 3.833 |
-| Wider steps: all-linear, batch 8, 256–448 tokens | 5.0902 | 3.3799 | 1.506× | 4.557 → 3.422 |
-| Small all-linear: 8 users, r8/16, batch 1/2, 32 tokens | 5.0482 | 2.6805 | 1.883× | 3.704 → 3.214 |
+| Uniform: 4 users, r16 all-linear, ~128 tokens | 2.2556 | 1.3897 | 1.623× | 4.461 → 3.882 |
+| Heterogeneous: r4/8/32/64, qv/attention/all, 96–256 tokens | 2.9602 | 2.0551 | 1.440× | 5.282 → 4.400 |
+| Wider steps: all-linear, batch 8, 256–448 tokens | 4.9774 | 3.6138 | 1.377× | 4.557 → 3.540 |
+| Small all-linear: 8 users, r8/16, batch 1/2, 32 tokens | 4.6177 | 2.4582 | 1.878× | 3.704 → 3.214 |
+| Real request data: 4 batch users, 48 examples each, exact Soup formatting | 11.8927 | 8.6204 | 1.380× | 5.270 → 3.963 |
 
-Small-workload repeat ranges were 4.768–7.204 s versus 2.670–3.375 s: desktop
-noise/thermal variability is visible, so the median is not a precision estimate.
+The real-data row uses a separate three-repeat alternating experiment,
+`quick/competitive-real-default-ab.json`. It trains the same 192 examples / 34,454
+input tokens on both engines, with no quality claim for these truncated training
+fixtures. This confirms the native speedup on actual request length distributions.
+
+Earlier candidate small-workload repeat ranges were 4.768–7.204 s versus
+2.670–3.375 s: desktop noise/thermal variability is visible, so medians are not
+precision estimates. Those earlier row-selector trials remain in
+`quick/competitive-final-ab.json`; that selector is not shipped.
 These fixtures are not the official scenario replays. Earlier `tiny` synthetic
 logs use r4 qv and must not be relabelled as official Tiny or the all-linear test.
 
-A separate instrumented three-epoch profile, before the final row-selection change,
+A separate instrumented three-epoch profile using the retained row selector
 measured uniform wall time **6.153 → 3.711 s** and heterogeneous **8.111 → 5.279 s**.
 Uniform decoder backward host time **3.367 → 1.656 s**, clip **0.0647 → 0.0092 s**,
 optimizer **0.0409 → 0.0063 s**, snapshot **0.1669 → 0.0306 s**. Tokenization of 64
@@ -522,19 +530,29 @@ uniformly improve (host **0.130 → 0.229 s**) and remains a possible bottleneck
 CUDA event spans include host submission gaps; nested spans must not be summed as
 GPU utilization or pure kernel time. No utilization percentage is inferred from them.
 
+An operator-count profiler recorded **330,656 → 141,304 CPU PyTorch operations**,
+`aten::_to_copy` **10,976 → 458**, `copy_` **20,980 → 3,434**, `bmm` **9,396 → 5,482**;
+optimizer calls remained **12 → 12**. Allocations did not all decrease (`empty`
+6,774 → 8,954). CUDA trace events were unavailable on this Windows build, so these
+are NOT measured CUDA kernel counts. A separate 30-second mid-Burst NVML window
+(candidate selector) recorded GPU duty mean **78.4%**, range **25–99%**, memory duty
+mean **38.4%**, SM clock mean **2615 MHz**, ~5202 MiB VRAM. This sampled window
+does not establish whole-scenario utilization or T4 occupancy; host gaps remain.
+
 ### Hypothesis table for writeup
 
 | Hypothesis | Controlled test | Measured result | Decision |
 |---|---|---|---|
 | Flatten independent FP32 LoRA tensors to reduce optimizer/clip/copy overhead. | Same initialized leaves and steps; CPU/CUDA final-weight, offload and state tests; real-Qwen A/B. | Clip/optimizer host costs fell ~7×/~6× in the instrumented uniform fixture; real quality gates retained. | Accept. No shared moments or changed AdamW hyperparameters. |
-| Remove differentiable stack/pad/cast routing graphs using explicit batched derivatives. | Mixed ranks/targets/odd ranks, unequal scaling, garbage-neighbor derivatives and real references. | Combined final native path gives 1.47–1.88× local median speedups across the listed fixtures. | Accept. GEMM stays in cuBLAS; per-user gradients FP32. |
+| Remove differentiable stack/pad/cast routing graphs using explicit batched derivatives. | Mixed ranks/targets/odd ranks, unequal scaling, garbage-neighbor derivatives and real references. | Combined final native path gives 1.38–1.88× local median speedups across the listed fixtures. | Accept. GEMM stays in cuBLAS; per-user gradients FP32. |
 | Fuse frozen Qwen RMSNorm. | Widths 32/128/1024 forward and input-gradient oracle; whole-model A/B and quality. | Removes repeated elementwise/reduction launches; included in final accepted native measurements. | Accept; FP32 statistics and FP16 boundaries preserved. |
 | Expand GQA heads to enable efficient attention on Turing. | Forced backend eligibility plus isolated 1024-token attention forward/backward. | ~20.25 → 4.02 ms locally; default FlashAttention is unavailable in this Windows build. | Accept for SM75 or builds without FlashAttention; T4 gain still requires measurement. |
 | Exploit exactly zero initial LoRA B without changing training. | Same model/norm/SDPA path, five alternating trials and exact optimizer tests. | Uniform 1.4748 → 1.4099 s; heterogeneous 2.1391 → 2.1415, small qv 0.6962 → 0.7079 (noise). | Accept as a small first-step shortcut, not a general 5% claim. |
-| Fill current user steps more densely within length buckets. | Three alternating routing-only trials; fast/aging unchanged. | Heterogeneous 2.1023 → 1.9998 s; wider-step 3.5201 → 3.2858 s. Padded tokens 9216 → 8640 and 17664 → 16960. | Accept, subject to final native regression. |
+| Fill current user steps more densely within length buckets. | Three alternating synthetic trials, then three alternating real-data trials (4 batch users, first 48 examples each). | Synthetic heterogeneous 2.1023 → 1.9998 s and wider-step 3.5201 → 3.2858 s, but REAL data 8.6220 → 8.9660 s; padded tokens 38984 → 40200, quanta 50 → 53. | Reject and remove from service. Retain only test prototype and research commit 89825ce. |
 | Packed variable-length attention plus grouped user LoRA will beat padded bmm. | Complete prototype, correct position IDs/cu_seqlens; hard isolation; safe 1536-token A/B. | Uniform 1.5298 → 1.6491 s, heterogeneous 2.0955 → 2.1952, small qv 0.7109 → 0.7183. Extra gathers/launches outweighed padding savings. | Reject; removed from service. Prototype retained in commit d5632e4. |
 | Cost-aware LPT reservations improve two-worker makespan. | Actual Qwen work quanta replayed on TWO VIRTUAL workers, sequentially on ONE physical GPU; three generated seeds. | Stable 5.4007/5.6147/6.5613 s versus cost 6.3388/6.0752/6.2038; generally worse despite some fast gains. | Reject; restore passed dispatcher. Research code in commit 93851f2. Not a physical multi-GPU result. |
 | Increasing token budget to 3072 gives a reliable local win. | Initial packed/native trials on 8 GiB WDDM. | >8 GiB allocations silently paged into host memory; timings contaminated. | Inconclusive, discard those timings. Enforce 80% allocator cap locally; retain tested T4 2560 default. |
+| Increase safe token budgets after native memory reductions. | Three alternating 1024/1536/2048 trials with the retained selector and 80% allocator cap. | Uniform medians 1.5198/1.4429/1.3917 s; heterogeneous 2.1156/2.0738/2.0913; wider-step 3.6006/3.7227/3.5372. Mixed peak 4.399/5.325/6.252 GiB; zero OOM. | Workload-dependent small benefit with substantial VRAM cost. Keep defaults; a single optional T4 3840-token experiment is justified, not yet validated. |
 | torch.compile/CUDA graphs are necessary for launch reduction. | Architectural feasibility review against dynamic ranks, residency, export lifetimes, startup and local Windows build. | No controlled gain established; no compiler/graph benchmark claimed. Native kernels already remove the measured overhead. | Do not introduce an unmeasured dependency or graph-capture complexity. |
 
 ### Quality anomalies are retained, not filtered
@@ -549,8 +567,12 @@ The **one-job burst subset mean failed +0.01**, despite passing the individual
 gave **+0.0120498**. No tolerance was relaxed or fixture dropped.
 
 The complete **56-job burst** reference gate, all submitted concurrently to one
-local GPU before the final selector, passed: mean **+0.00106901**, max **+0.02373469**,
+local GPU with the retained selector, passed: mean **+0.00106901**, max **+0.02373469**,
 all jobs actually shared, zero OOM/overflow, **427.063 s** training makespan.
+The candidate step-dense selector also passed quality (mean **+0.00107395**,
+max **+0.02368813**), but training makespan was **439.953 s**. These two runs are
+not a repeated controlled timing comparison; the real-data alternating A/B above
+confirmed the direction and drove rejection of the candidate.
 This simultaneous-arrival stress has different releases and GPU count from the
 official harness and must not be interpreted as Kaggle SLA or score.
 
@@ -559,5 +581,78 @@ its microbatch shapes (FP16 GEMM reductions differed by up to 7.33e-6). It now f
 the same selector, norm and attention backend on both sides to isolate optimizer
 and routing math, including checkpointing. The default selector remains enabled in
 the separate real quality/isolation/HTTP tests; numerical tolerances are unchanged.
-The memory stress fixture now includes a remainder row per user so the new
-same-user filling policy exercises both worst-length memory and genuine sharing.
+The memory stress fixture was strengthened with a remainder row per user to
+exercise worst-length memory and genuine sharing under both row selectors.
+
+### Final retained configuration and regression
+
+The final archive retains the passed dispatcher **and row selector**, original T4
+token budget **2560**, max rows **16**, head chunk **256**, no checkpointing unless
+memory recovery requires it. Native CUDA routing, flat FP32 optimizer/state,
+fused norm, compatible SDPA and zero-B shortcut are enabled. Packing, LPT cost
+reservations and step-dense selection are absent from production. Their source
+and failed/negative measurements are retained in research commits or test scripts.
+
+The audit also found expired metadata could be reused if an internal engine name
+was deliberately recycled with a different rank/layout. HTTP IDs were already
+fresh UUIDs, so repeated client IDs could not trigger this. Removing a session now
+evicts every routing-cache entry containing it. A dedicated CUDA test reuses the
+same internal name with ranks 7 then 13 and requires **bit-identical** output to
+a freshly constructed rank-13 session; it passed.
+
+Final local regression (`quick/competitive-regression/results.json`, latest result
+per gate) passed:
+
+- **43/43 unit tests**, including optimizer equivalence, checkpointing, odd ranks,
+  routing-cache freshness, missing-NVRTC fallback/strict startup, API and export.
+- CPU and CUDA hard isolation: garbage-neighbor gradient delta **0.0**, validation
+  delta **0.0**, canary leakage **0.0**. Dense oracle gradient differences:
+  CPU **8.94e-8**, CUDA **1.52588e-4** (different FP16 GEMM reduction shapes);
+  owner canary improvement CUDA **2.37366 nats**.
+- CUDA offload, partial-migration OOM and lazy/eager FP32 fused AdamW final-state
+  comparisons passed exactly. Native checkpointing is also in the unit oracle.
+- Memory stress: **4/4 r64 jobs**, length up to **1024**, two logical steps each,
+  remainders and genuine sharing, peak **5.02513 GiB** allocated / **5.1875 GiB**
+  reserved, **zero OOM/overflow**. Earlier 4.79173-GiB logs used fewer rows and
+  must not be treated as an identical-fixture comparison with this stronger test.
+- Export stress: **24/24 jobs**, mixed ranks/targets and late fast arrivals,
+  **24 ENOSPC faults**, **72** identical repeat reads, **459,264,000** retained
+  bytes, zero disk files. Weak references cleared; GPU residual after clearing
+  the global cuBLAS workspace: **0 bytes**. Capacity exhaustion returns promptly,
+  retains completed artifacts and pauses admission/dispatch with an explicit
+  recoverable storage fault; it cannot manufacture infinite disk/RAM capacity.
+- Four **full real-reference** tasks, one per scenario, each actually shared:
+  default FP16 export mean **-0.00294058**, max **+0.00070053**. Makespan **26.406 s**,
+  cached Windows startup **17.094 s**, no OOM/overflow. Fresh FP32-export training
+  also passed: mean **-0.00287966**, max **+0.00071995**, makespan **26.062 s**.
+- FP32-to-FP16 export round-trip maximum absolute validation shift **0.0**, below
+  **0.0005**. All real exports load unchanged through PEFT.
+
+Memory-first artifact retention, bounded export queues, compression/reserves,
+finite ENOSPC recovery and pip `--no-cache-dir` were already in the passed checkpoint;
+this iteration validates them with the new snapshot representation. `/tmp` is NOT
+assumed to be a different filesystem from `/kaggle/working`. No retention eviction
+on first download is introduced. Startup dependency installation is unchanged.
+
+The optional **3840-token T4 configuration** is an experiment, not the default or
+a claimed score improvement: `SOUP_MICRO_TOKENS=3840 SOUP_COMPUTE_BACKEND=native`.
+Compare its official output against the default in a separate output directory.
+Use a fresh Kaggle session for that extra run, or first download the previous
+stand output: multiple retained harness output trees still compete for disk.
+The long/r64 2048-token cap and OOM recovery remain active. Only this one additional
+configuration is proposed; the local budget sweep did not justify a blind default
+increase or many combinations.
+
+No actual two-GPU test, clean Linux native startup measurement or new full official
+harness was available. Native PTX was compiled for SM75 but executed on SM89 locally;
+T4 driver/JIT, PyTorch 2.7 behavior, memory headroom and actual score remain risks
+for the user's Kaggle run. A cached Windows startup is not a clean Kaggle startup.
+Machine-readable evidence is in `solution/benchmarks/competitive.json`, excluded
+from the code-only delivery archive. The immutable passed ZIP is the rollback.
+
+Final packaging checks passed: **22 allowlisted regular files**, executable mode
+0755 and LF for run.sh, `bash -n`, Python import closure, ZIP CRC and exact source
+byte comparison, no weights/caches/tests/benchmarks. Every packaged Python module
+was imported successfully from an isolated extracted ZIP with HF offline. The
+default `solution.zip` and `solution-optimized.zip` are byte-identical; the passed
+archive still matches both its SHA256 and the blob in tag `passed-1.7018`.

@@ -18,6 +18,23 @@ class FlatTest(unittest.TestCase):
     def test_cuda_flat_matches_independent_parameters(self):
         self.compare('cuda:0')
 
+    @unittest.skipUnless(torch.cuda.is_available(),'CUDA required')
+    def test_reused_internal_name_cannot_reuse_expired_routing_layout(self):
+        torch.set_num_threads(2)
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ,{'SOUP_FUSED_NORM':'0','SOUP_TURING_SDPA':'0'}):
+            engines=[NativeEngine(tiny_base().cuda().half(),'cuda:0',0,directory) for _ in range(2)]
+            results=[]
+            for engine,ranks in zip(engines,((7,13),(13,))):
+                for rank in ranks:
+                    engine.add('reused',work_payload(seed=31,r=rank),resident=False)
+                    while engine.sessions:
+                        _,snapshots=engine.advance(['reused'])
+                        if snapshots: state=snapshots[0][1][1]
+                    self.assertFalse(engine.plan_cache)
+                results.append(state)
+            for key in results[0]:
+                torch.testing.assert_close(results[0][key],results[1][key],rtol=0,atol=0)
+
     def compare(self,device):
         torch.set_num_threads(2)
         final=[]
@@ -25,7 +42,7 @@ class FlatTest(unittest.TestCase):
             for cls in (SharedEngine,FlatEngine,NativeEngine,functools.partial(NativeEngine,checkpointing=True)):
                 # Isolate optimizer/routing from separately verified RMSNorm and
                 # attention kernels, which have their own FP16 rounding paths.
-                with patch.dict(os.environ,{'SOUP_FUSED_NORM':'0','SOUP_TURING_SDPA':'0','SOUP_ADAPTER_MAJOR':'0'}):
+                with patch.dict(os.environ,{'SOUP_FUSED_NORM':'0','SOUP_TURING_SDPA':'0'}):
                     engine=cls(tiny_base().to(device=device,dtype=torch.float16 if device.startswith('cuda') else torch.float32),device,0,directory,token_budget=16)
                 for i,r in enumerate((7,13,31)):
                     engine.add('job'+str(i),work_payload(seed=70+i,r=r),resident=False)

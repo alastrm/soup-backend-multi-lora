@@ -81,11 +81,10 @@ class NativeLinear(RoutedLinear):
 
 
 class NativeEngine(FlatEngine):
-    def __init__(self,*args,fuse_norm=None,zero_b=None,adapter_major=None,**kwargs):
+    def __init__(self,*args,fuse_norm=None,zero_b=None,**kwargs):
         super().__init__(*args,**kwargs)
         self.kernels=get_kernels(self.device) if self.device.type=='cuda' else None
         self.zero_b_fastpath=os.getenv('SOUP_ZERO_B_FASTPATH','1')=='1' if zero_b is None else zero_b
-        self.adapter_major=os.getenv('SOUP_ADAPTER_MAJOR','1')=='1' if adapter_major is None else adapter_major
         repeat=os.getenv('SOUP_TURING_SDPA','auto')
         self.turing_sdpa=self.kernels is not None and (repeat=='1' or repeat=='auto' and (
             torch.cuda.get_device_capability(self.device)[0]<8 or
@@ -188,6 +187,8 @@ class NativeEngine(FlatEngine):
     def remove(self,name):
         super().remove(name)
         self.layouts.pop(name,None)
+        for key in list(self.plan_cache):
+            if name in key: self.plan_cache.pop(key)
 
     def bind_gradients(self,names):
         """Independent dense-autograd reference path used only by math tests."""

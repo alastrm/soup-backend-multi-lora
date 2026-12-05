@@ -36,8 +36,9 @@ def main():
         from solution.native import NativeEngine
         classes['native']=functools.partial(NativeEngine,fuse_norm=False,zero_b=False)
         classes['native_norm']=functools.partial(NativeEngine,fuse_norm=True,zero_b=False)
-        classes['native_zero']=functools.partial(NativeEngine,fuse_norm=True,zero_b=True,adapter_major=False)
-        classes['native_major']=functools.partial(NativeEngine,fuse_norm=True,zero_b=True,adapter_major=True)
+        classes['native_zero']=functools.partial(NativeEngine,fuse_norm=True,zero_b=True)
+        from solution.tests.experimental_major import StepMajorEngine
+        classes['native_major']=functools.partial(StepMajorEngine,fuse_norm=True,zero_b=True)
     base=AutoModelForCausalLM.from_pretrained(prepare_model(),local_files_only=True,
         dtype=torch.float16,attn_implementation='sdpa').to('cuda:0')
     real_payloads=None
