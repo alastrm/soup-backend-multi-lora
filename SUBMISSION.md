@@ -38,7 +38,7 @@ No harness, `.venv`, model, adapter or `quick/` artifacts are added by these ste
 
 ## 2. Kaggle settings and cells
 
-Upload `submission/kaggle_final.ipynb` as a notebook, select **GPU T4 ×2**, enable
+Upload `submission/kaggle_final.ipynb` as a notebook, select **GPU T4 Г—2**, enable
 **Internet**, attach exactly one complete official harness-kit dataset, and start
 a **fresh session**. Then choose **Run All**. No placeholder commit or dataset
 slug needs editing. The cells:
@@ -68,8 +68,8 @@ an OOM; the configured initial T4 budget is 2560.
 
 Save a notebook version **with outputs**, keeping at least:
 
-- `/kaggle/working/solution/` — the actual service extracted from the pinned source;
-- `/kaggle/working/stand-out/` — logs, drive/quality/score JSON, isolation and adapters;
+- `/kaggle/working/solution/` вЂ” the actual service extracted from the pinned source;
+- `/kaggle/working/stand-out/` вЂ” logs, drive/quality/score JSON, isolation and adapters;
 - `harness-console.log`, `provenance.json`, `implementation-check.json`;
 - the copied English writeup, license inventory and brief audit.
 
@@ -82,7 +82,7 @@ Do not zip the entire adapter output tree on the limited working filesystem.
 Paste [WRITEUP.md](WRITEUP.md) into the competition writeup and attach the executed
 notebook. License links already point to upstream sources and the published
 `final-submission` branch. Check that the published repository/notebook links
-open for judges. The brief's deadline is **6 December 2026, 21:00 UTC+5**.
+open for judges. Use the earlier Kaggle-interface deadline: **5 December 2026, 21:00 UTC+5**; the PDF's 6 December date is later.
 
 ## Audit and rollback
 

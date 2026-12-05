@@ -1,10 +1,17 @@
 {
   "date": "2026-12-05",
-  "provenance": "Participant-reported Kaggle experiment; only score and tiebreak supplied",
+  "provenance": "Full Kaggle harness run confirmed by participant; score, tiebreak, SLA, gates and startup supplied",
   "token_budget": 3840,
   "score": 1.8677,
   "tiebreak_fast_p95": 1.609,
   "decision": "rejected; final native default 2560 retained",
   "scenario_metrics": null,
-  "gate_details": null
+  "gate_details": {
+    "api": true,
+    "quality": true,
+    "isolation": true
+  },
+  "startup_s": 59,
+  "in_sla": 186,
+  "total_jobs": 186
 }
