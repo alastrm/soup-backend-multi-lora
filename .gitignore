@@ -7,3 +7,27 @@ __pycache__/
 solution/artifacts/
 solution/.cache/
 *.log
+
+# Runtime caches and outputs are never source deliverables.
+.cache/
+.huggingface/
+hf_cache/
+huggingface_cache/
+solution/**/cache/
+solution/**/artifacts/
+solution/**/runs/
+solution/**/outputs/
+solution/**/logs/
+solution/**/tmp/
+solution/**/temp/
+solution/**/models--*/
+solution/**/datasets--*/
+*.safetensors
+*.tar
+*.tar.gz
+*.tmp
+*.part
+solution/**/*.bin
+solution/**/*.pt
+solution/**/*.pth
+/solution.zip

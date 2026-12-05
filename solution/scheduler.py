@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import logging
+import math
+import os
 import multiprocessing as mp
 import queue
 import secrets
@@ -30,6 +32,11 @@ class Job:
     done_at: float | None = None
     adapter_dir: str | None = None
     in_flight: bool = False
+    exporting: bool = False
+    artifact_key: str | None = None
+    work_tokens: float = 1.
+    length_hint: float = 128.
+    artifact_data: bytes | None = None
 
 
 def choose_job(jobs, worker):
@@ -40,7 +47,11 @@ def choose_job(jobs, worker):
 
 class Scheduler:
     def __init__(self, model_path, devices, pad_id, artifact_dir):
-        from solution.training import worker_main
+        self.shared = os.getenv('SOUP_ENGINE','shared') != 'serial'
+        if self.shared:
+            from solution.shared import worker_main
+        else:
+            from solution.training import worker_main
         self.devices = devices
         self.lock = threading.RLock()
         self.jobs = {}
@@ -50,7 +61,7 @@ class Scheduler:
         self.preemptions = 0
         self.stopping = threading.Event()
         ctx = mp.get_context("spawn")
-        self.events = ctx.Queue()
+        self.events = ctx.Queue(maxsize=max(4,4*len(devices)))
         self.commands = [ctx.Queue() for _ in devices]
         self.processes = [ctx.Process(target=worker_main, args=(
             i, device, model_path, pad_id, str(artifact_dir), self.commands[i], self.events),
@@ -58,6 +69,11 @@ class Scheduler:
         self.busy = [False] * len(devices)
         self.last_job = [None] * len(devices)
         self.thread = None
+        self.worker_metrics = {}
+        self.storage_fault = None
+        self.storage_retry_at = 0.
+        from solution.artifacts import ArtifactStore
+        self.artifacts = ArtifactStore(artifact_dir)
 
     def start(self):
         try:
@@ -93,6 +109,8 @@ class Scheduler:
             deadline = time.time() + (60 if spec.tier == "fast" else 360)
             job = Job(jid, secrets.token_urlsafe(32), spec.model_dump(exclude={"examples", "job_id"}),
                       rows, len(self.jobs), deadline, spec.total_steps)
+            job.work_tokens = sum(len(r['input_ids']) for r in rows)*spec.train.epochs
+            job.length_hint = sum(len(r['input_ids']) for r in rows)/len(rows)
             self.jobs[jid] = job
             return {"job_id": jid, "token": job.token, "tier": spec.tier, "deadline": deadline}
 
@@ -113,10 +131,37 @@ class Scheduler:
 
     def stats(self):
         with self.lock:
+            metrics = getattr(self,'worker_metrics',{})
+            totals = {key: sum(v.get(key,0) for v in metrics.values())
+                      for key in ('shared_micro_batches','micro_batches','real_tokens','padded_tokens','oom_retries','overflow_retries')}
             return {"ready": self.ready, "devices": self.devices, "jobs": dict(Counter(j.status for j in self.jobs.values())),
-                    "preemptions": self.preemptions, "uptime_s": time.time() - self.started_at, "offline": True}
+                    "preemptions": self.preemptions, "uptime_s": time.time() - self.started_at, "offline": True,
+                    **totals,'max_shared_jobs':max((v.get('max_shared_jobs',0) for v in metrics.values()),default=0),
+                    'workers':metrics,'artifacts':self.artifacts.stats() if hasattr(self,'artifacts') else {},
+                    'startup_seconds':getattr(self,'startup_seconds',None)}
+
+    def _recover_storage(self):
+        if self.storage_fault:
+            if time.monotonic()<self.storage_retry_at: return
+            self.storage_retry_at=time.monotonic()+1.
+            from solution.artifacts import StorageCapacityError
+            with self.lock:
+                pending=[job for job in self.jobs.values() if job.artifact_data is not None]
+            for job in pending:
+                try:
+                    if not self.artifacts.put(job.job_id,job.artifact_data): return
+                except StorageCapacityError: return
+                with self.lock:
+                    job.artifact_key=job.job_id
+                    job.artifact_data=None
+            with self.lock:
+                self.storage_fault=None
+                self.ready=True
 
     def _dispatch(self):
+        if self.storage_fault: return
+        if self.shared:
+            return self._dispatch_shared()
         for worker in range(len(self.devices)):
             if self.busy[worker]:
                 continue
@@ -135,8 +180,42 @@ class Scheduler:
             self.busy[worker] = True
             self.last_job[worker] = job.job_id
 
+    def _dispatch_shared(self):
+        remaining=lambda j: j.work_tokens*max(0,1-j.done_steps/j.total_steps)
+        fast_load=lambda worker: sum(remaining(j) for j in self.jobs.values()
+             if j.owner==worker and j.status in {'queued','running'} and not j.exporting and j.spec['tier']=='fast')
+        # Revisit the least fast-loaded GPU first, not always device zero.
+        order=sorted(range(len(self.devices)),key=lambda w:(self.busy[w],fast_load(w)))
+        for worker in order:
+            if self.busy[worker]: continue
+            eligible = sorted((j for j in self.jobs.values() if j.status in {'queued','running'}
+                and not j.in_flight and not j.exporting and j.owner in (None,worker)),
+                key=lambda j:(j.spec['tier']!='fast',remaining(j),j.sequence))
+            # A new fast job may reserve the other GPU if its fast backlog is
+            # smaller. Its wait is then only that worker's current micro-batch.
+            preferred=min(range(len(self.devices)),key=lambda w:(fast_load(w),self.busy[w]))
+            if preferred!=worker and fast_load(worker)>fast_load(preferred):
+                eligible=[j for j in eligible if j.owner is not None or j.spec['tier']!='fast']
+            if not eligible: continue
+            free_workers = sum(not b for b in self.busy)
+            count = min(int(os.getenv('SOUP_CANDIDATE_JOBS','8')),max(1,math.ceil(len(eligible)/max(1,free_workers))))
+            group = eligible[:count]
+            command = []
+            for j in group:
+                payload = {'spec':j.spec,'rows':j.rows} if j.owner is None else None
+                command.append((j.job_id,payload))
+                j.owner,j.in_flight,j.status = worker,True,'running'
+                if payload is not None: j.rows = []
+            previous = self.jobs.get(self.last_job[worker])
+            if previous and previous.status=='running' and any(j.spec['tier']=='fast' for j in group) and previous.spec['tier']=='batch':
+                self.preemptions += 1
+            self.last_job[worker] = group[0].job_id
+            self.commands[worker].put(command)
+            self.busy[worker] = True
+
     def _loop(self):
         while not self.stopping.is_set():
+            self._recover_storage()
             with self.lock:
                 self._dispatch()
             try:
@@ -147,8 +226,56 @@ class Scheduler:
                     self.ready = False
                     return
                 continue
+            if event['kind']=='artifact':
+                # Never hold the HTTP/status lock across disk IO or backpressure.
+                from solution.artifacts import StorageCapacityError
+                try:
+                    stored=self.artifacts.put(event['job_id'],event['data'])
+                except StorageCapacityError as exc:
+                    # Fail visibly rather than deadlocking the event loop. The
+                    # already-produced result is kept in the bounded IPC reserve;
+                    # all completed jobs remain downloadable. Stop new work.
+                    with self.lock:
+                        self.storage_fault=str(exc)
+                        self.storage_retry_at=time.monotonic()+1.
+                        self.ready=False
+                        self.jobs[event['job_id']].artifact_data=event['data']
+                    LOG.critical('Storage capacity exhausted: %s',exc)
+                    stored=True
+                if stored:
+                    with self.lock:
+                        job = self.jobs[event['job_id']]
+                        if job.artifact_data is None: job.artifact_key = job.job_id
+                        job.exporting = job.in_flight = False
+                        job.status,job.done_at = 'done',time.time()
+                continue
             with self.lock:
                 worker = event["worker"]
+                if event['kind'] in {'export_done','export_error'}:
+                    job = self.jobs[event['job_id']]
+                    job.exporting = job.in_flight = False
+                    job.done_at = time.time()
+                    if event['kind']=='export_done':
+                        job.adapter_dir,job.status = event['adapter_dir'],'done'
+                    else:
+                        job.status = 'failed'
+                        LOG.error('export failed: %s',event['error'])
+                    continue
+                if event['kind'] in {'batch','batch_error'}:
+                    self.busy[worker] = False
+                    for job in self.jobs.values():
+                        if job.owner==worker and not job.exporting: job.in_flight = False
+                    if event['kind']=='batch_error':
+                        LOG.error('shared batch failed: %s',event['error'])
+                        for name in event['jobs']: self.jobs[name].status = 'failed'
+                        continue
+                    self.worker_metrics[worker] = {**event['metrics'],'token_budget':event['token_budget'],
+                                                   'shared_jobs':event['shared_jobs']}
+                    for r in event['results']:
+                        job = self.jobs[r['job_id']]
+                        job.done_steps,job.loss = r['done_steps'],r['loss']
+                        if r['finished']: job.exporting = job.in_flight = True
+                    continue
                 job = self.jobs[event["job_id"]]
                 self.busy[worker] = job.in_flight = False
                 if event["kind"] == "job_error":
@@ -167,6 +294,10 @@ class Scheduler:
         self.closed = True
         self.ready = False
         self.stopping.set()
+        # Unblock a writer waiting for disk/RAM capacity before joining it.
+        with self.artifacts.condition:
+            self.artifacts.closed = True
+            self.artifacts.condition.notify_all()
         if self.thread is not None:
             self.thread.join(timeout=2)
         for command in self.commands:
@@ -181,3 +312,4 @@ class Scheduler:
         for command in self.commands:
             command.close()
         self.events.close()
+        self.artifacts.close()

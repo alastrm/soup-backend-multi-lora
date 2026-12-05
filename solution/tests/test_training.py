@@ -146,6 +146,14 @@ class TrainingTest(unittest.TestCase):
             for key in a:
                 torch.testing.assert_close(a[key], b[key], atol=3e-7, rtol=3e-5)
 
+    def test_legacy_worker_can_export_without_any_adapter_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            engine=TrainingEngine(tiny_base(),'cpu',0,directory,memory_export=True)
+            engine.warmup()
+            result=finish(engine,'diskless',work_payload())
+            self.assertIsInstance(result['artifact_bytes'],bytes)
+            self.assertFalse(list(Path(directory).iterdir()))
+
 
 if __name__ == "__main__":
     unittest.main()

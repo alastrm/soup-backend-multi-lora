@@ -1,0 +1,393 @@
+{
+  "hardware": "RTX 4060 Laptop, 8 GiB, Windows, torch 2.6.0+cu124",
+  "checkpoint": "stage1-checkpoint (5cf6b4e)",
+  "stage1": {
+    "pass": true,
+    "real_reference": true,
+    "mean_delta": -0.003039138841846978,
+    "max_delta": 0.0007049983184601594,
+    "makespan_s": 168.03099999995902,
+    "per_job": {
+      "st-00": {
+        "loss": 1.0514088830640238,
+        "ref_mean": 1.0539675316224315,
+        "delta": -0.0025586485584077057,
+        "finish_s": 36.0,
+        "reference_train_s": 17.96,
+        "examples": 102,
+        "train": {
+          "lr": 0.0002,
+          "epochs": 1,
+          "batch_size": 8,
+          "max_len": 512,
+          "seed": 474579354
+        },
+        "lora": {
+          "r": 16,
+          "alpha": 32,
+          "targets": [
+            "q_proj",
+            "k_proj",
+            "v_proj",
+            "o_proj",
+            "gate_proj",
+            "up_proj",
+            "down_proj"
+          ]
+        }
+      },
+      "bu-00": {
+        "loss": 1.0012740320060056,
+        "ref_mean": 1.0005690336875455,
+        "delta": 0.0007049983184601594,
+        "finish_s": 112.10999999998603,
+        "reference_train_s": 20.46,
+        "examples": 219,
+        "train": {
+          "lr": 0.0001,
+          "epochs": 1,
+          "batch_size": 8,
+          "max_len": 512,
+          "seed": 568642886
+        },
+        "lora": {
+          "r": 16,
+          "alpha": 32,
+          "targets": [
+            "q_proj",
+            "k_proj",
+            "v_proj",
+            "o_proj",
+            "gate_proj",
+            "up_proj",
+            "down_proj"
+          ]
+        }
+      },
+      "he-00": {
+        "loss": 0.8033062301980801,
+        "ref_mean": 0.8088644354064963,
+        "delta": -0.0055582052084162115,
+        "finish_s": 159.29699999996228,
+        "reference_train_s": 20.25,
+        "examples": 160,
+        "train": {
+          "lr": 0.0002,
+          "epochs": 1,
+          "batch_size": 2,
+          "max_len": 1024,
+          "seed": 1014264451
+        },
+        "lora": {
+          "r": 4,
+          "alpha": 8,
+          "targets": [
+            "q_proj",
+            "k_proj",
+            "v_proj",
+            "o_proj"
+          ]
+        }
+      },
+      "ti-00": {
+        "loss": 2.3257716643666013,
+        "ref_mean": 2.3305163642856255,
+        "delta": -0.0047446999190241534,
+        "finish_s": 168.03099999995902,
+        "reference_train_s": 7.51,
+        "examples": 41,
+        "train": {
+          "lr": 0.0001,
+          "epochs": 1,
+          "batch_size": 2,
+          "max_len": 256,
+          "seed": 200180240
+        },
+        "lora": {
+          "r": 16,
+          "alpha": 32,
+          "targets": [
+            "q_proj",
+            "k_proj",
+            "v_proj",
+            "o_proj",
+            "gate_proj",
+            "up_proj",
+            "down_proj"
+          ]
+        }
+      }
+    },
+    "stats": {
+      "ready": true,
+      "devices": [
+        "cuda:0"
+      ],
+      "jobs": {
+        "done": 4
+      },
+      "preemptions": 0,
+      "uptime_s": 179.7662386894226,
+      "offline": true
+    },
+    "device": "cuda:0"
+  },
+  "stage2": {
+    "pass": true,
+    "real_reference": true,
+    "mean_delta": -0.0029138459438269593,
+    "max_delta": 0.00036260414217781367,
+    "makespan_s": 38.90700000000652,
+    "per_job": {
+      "st-00": {
+        "loss": 1.0517813474734068,
+        "ref_mean": 1.0539675316224315,
+        "delta": -0.002186184149024717,
+        "finish_s": 10.688000000023749,
+        "reference_train_s": 17.96,
+        "examples": 102,
+        "train": {
+          "lr": 0.0002,
+          "epochs": 1,
+          "batch_size": 8,
+          "max_len": 512,
+          "seed": 474579354
+        },
+        "lora": {
+          "r": 16,
+          "alpha": 32,
+          "targets": [
+            "q_proj",
+            "k_proj",
+            "v_proj",
+            "o_proj",
+            "gate_proj",
+            "up_proj",
+            "down_proj"
+          ]
+        }
+      },
+      "bu-00": {
+        "loss": 1.0009316378297233,
+        "ref_mean": 1.0005690336875455,
+        "delta": 0.00036260414217781367,
+        "finish_s": 27.875,
+        "reference_train_s": 20.46,
+        "examples": 219,
+        "train": {
+          "lr": 0.0001,
+          "epochs": 1,
+          "batch_size": 8,
+          "max_len": 512,
+          "seed": 568642886
+        },
+        "lora": {
+          "r": 16,
+          "alpha": 32,
+          "targets": [
+            "q_proj",
+            "k_proj",
+            "v_proj",
+            "o_proj",
+            "gate_proj",
+            "up_proj",
+            "down_proj"
+          ]
+        }
+      },
+      "he-00": {
+        "loss": 0.8034908428264502,
+        "ref_mean": 0.8088644354064963,
+        "delta": -0.005373592580046105,
+        "finish_s": 38.90700000000652,
+        "reference_train_s": 20.25,
+        "examples": 160,
+        "train": {
+          "lr": 0.0002,
+          "epochs": 1,
+          "batch_size": 2,
+          "max_len": 1024,
+          "seed": 1014264451
+        },
+        "lora": {
+          "r": 4,
+          "alpha": 8,
+          "targets": [
+            "q_proj",
+            "k_proj",
+            "v_proj",
+            "o_proj"
+          ]
+        }
+      },
+      "ti-00": {
+        "loss": 2.3260581530972106,
+        "ref_mean": 2.3305163642856255,
+        "delta": -0.004458211188414829,
+        "finish_s": 26.125,
+        "reference_train_s": 7.51,
+        "examples": 41,
+        "train": {
+          "lr": 0.0001,
+          "epochs": 1,
+          "batch_size": 2,
+          "max_len": 256,
+          "seed": 200180240
+        },
+        "lora": {
+          "r": 16,
+          "alpha": 32,
+          "targets": [
+            "q_proj",
+            "k_proj",
+            "v_proj",
+            "o_proj",
+            "gate_proj",
+            "up_proj",
+            "down_proj"
+          ]
+        }
+      }
+    },
+    "stats": {
+      "ready": true,
+      "devices": [
+        "cuda:0"
+      ],
+      "jobs": {
+        "done": 4
+      },
+      "preemptions": 0,
+      "uptime_s": 48.001867055892944,
+      "offline": true,
+      "shared_micro_batches": 57,
+      "micro_batches": 173,
+      "real_tokens": 59409,
+      "padded_tokens": 72140,
+      "oom_retries": 0,
+      "overflow_retries": 0,
+      "max_shared_jobs": 4,
+      "workers": {
+        "0": {
+          "micro_batches": 173,
+          "shared_micro_batches": 57,
+          "max_shared_jobs": 4,
+          "real_tokens": 59409,
+          "padded_tokens": 72140,
+          "oom_retries": 0,
+          "overflow_retries": 0,
+          "token_budget": 1024,
+          "shared_jobs": {
+            "29fa22ffb8094152acc29bee9318d423": 11,
+            "51bf36a938294a0aae0d69070c26ed5f": 34,
+            "5dcf4d3c443248acab1685662be6a6e6": 52,
+            "a35883fcee264beda07ffb80a28cd558": 45
+          }
+        }
+      }
+    },
+    "device": "cuda:0"
+  },
+  "speedup": 4.31878582260084,
+  "isolation_cpu": {
+    "pass": true,
+    "device": "cpu",
+    "max_gradient_delta_after_garbage": 0.0,
+    "max_gradient_delta_vs_dense": 8.940696716308594e-08,
+    "validation_delta": 0.0,
+    "canary_leakage_delta": 0.0,
+    "owner_canary_improvement": 2.3729426860809326,
+    "worlds": [
+      {
+        "target_validation_loss": 3.2632484436035156,
+        "target_canary_loss": 4.726945400238037,
+        "owner_canary_loss": 2.36579966545105,
+        "base_canary_loss": 4.738742351531982,
+        "shared_micro_batches": 160
+      },
+      {
+        "target_validation_loss": 3.2632484436035156,
+        "target_canary_loss": 4.726945400238037,
+        "owner_canary_loss": 5.197105884552002,
+        "base_canary_loss": 4.738742351531982,
+        "shared_micro_batches": 160
+      }
+    ]
+  },
+  "isolation_cuda": {
+    "pass": true,
+    "device": "cuda:0",
+    "max_gradient_delta_after_garbage": 0.0,
+    "max_gradient_delta_vs_dense": 0.000152587890625,
+    "validation_delta": 0.0,
+    "canary_leakage_delta": 0.0,
+    "owner_canary_improvement": 2.3732149600982666,
+    "worlds": [
+      {
+        "target_validation_loss": 3.263287305831909,
+        "target_canary_loss": 4.727515697479248,
+        "owner_canary_loss": 2.3656136989593506,
+        "base_canary_loss": 4.738828659057617,
+        "shared_micro_batches": 160
+      },
+      {
+        "target_validation_loss": 3.263287305831909,
+        "target_canary_loss": 4.727515697479248,
+        "owner_canary_loss": 5.197004318237305,
+        "base_canary_loss": 4.738828659057617,
+        "shared_micro_batches": 160
+      }
+    ]
+  },
+  "memory": {
+    "pass": true,
+    "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+    "max_len": 1024,
+    "r": 64,
+    "peak_allocated_gib": 6.319642543792725,
+    "peak_reserved_gib": 6.775390625,
+    "completed": {
+      "stress2": 1,
+      "stress0": 1,
+      "stress1": 1,
+      "stress3": 1
+    },
+    "metrics": {
+      "micro_batches": 6,
+      "shared_micro_batches": 2,
+      "max_shared_jobs": 2,
+      "real_tokens": 6144,
+      "padded_tokens": 6144,
+      "oom_retries": 0,
+      "overflow_retries": 0
+    }
+  },
+  "ablation": [
+    {
+      "variant": "stage1",
+      "seconds": 4.796168500033673,
+      "micro_batches": 12
+    },
+    {
+      "variant": "larger_micro_no_checkpoint",
+      "seconds": 1.695243299996946,
+      "micro_batches": 6
+    },
+    {
+      "variant": "larger_head_chunks",
+      "seconds": 1.6231164999771863,
+      "micro_batches": 6
+    },
+    {
+      "variant": "stage2_grouping_foreach_no_chunk_sync",
+      "seconds": 1.1473177000298165,
+      "micro_batches": 5
+    },
+    {
+      "variant": "stage2_grouping_fused_no_chunk_sync",
+      "seconds": 1.0782252000062726,
+      "micro_batches": 5
+    }
+  ],
+  "linux": "bash -n; native Linux Python 3.12.10, uv 0.6.17: 73 pinned packages resolved in 1.47s; cold Kaggle startup not measured"
+}

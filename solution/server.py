@@ -3,15 +3,18 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, FileResponse
 
 from solution.contracts import JobSpec
 from solution.export import archive_adapter
+from solution.artifacts import safe_temp_root
 
 
 def select_devices():
@@ -32,17 +35,22 @@ def select_devices():
 
 @asynccontextmanager
 async def lifespan(app):
+    startup=time.monotonic()
     from solution.bootstrap import prepare_model
     model_path = await asyncio.to_thread(prepare_model)
     # These libraries first see HF offline mode after the download completes.
     from transformers import AutoTokenizer
     from solution.scheduler import Scheduler
     tokenizer = AutoTokenizer.from_pretrained(model_path, local_files_only=True)
+    from solution.data import encode_examples
+    encode_examples([{'instruction':'Say hello.','output':'Hello.'}],tokenizer,64)
     scheduler = Scheduler(model_path, select_devices(), tokenizer.pad_token_id or 0,
-                          Path(os.getenv("SOUP_ARTIFACT_DIR", str(Path(__file__).parent / "artifacts"))).resolve())
+                          safe_temp_root(os.getenv('SOUP_ARTIFACT_DIR')))
     app.state.tokenizer, app.state.scheduler = tokenizer, scheduler
     try:
         await asyncio.to_thread(scheduler.start)
+        scheduler.startup_seconds=time.time()-float(os.getenv('SOUP_STARTED_AT',str(time.time()-(time.monotonic()-startup))))
+        logging.getLogger(__name__).info('service startup complete in %.3fs',scheduler.startup_seconds)
         yield
     finally:
         await asyncio.to_thread(scheduler.close)
@@ -50,6 +58,7 @@ async def lifespan(app):
 
 def create_app(service=None, tokenizer=None):
     app = FastAPI(lifespan=lifespan if service is None else None, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.encoding_lock=threading.Lock()
     if service is not None:
         app.state.scheduler, app.state.tokenizer = service, tokenizer
 
@@ -61,7 +70,7 @@ def create_app(service=None, tokenizer=None):
     def stats(request: Request):
         scheduler = request.app.state.scheduler
         if not scheduler.ready:
-            raise HTTPException(status_code=503, detail="warming up")
+            raise HTTPException(status_code=503, detail=getattr(scheduler,'storage_fault',None) or 'warming up')
         return scheduler.stats()
 
     @app.post("/v1/jobs")
@@ -69,13 +78,19 @@ def create_app(service=None, tokenizer=None):
         from solution.data import encode_examples
         scheduler = request.app.state.scheduler
         if not scheduler.ready:
-            raise HTTPException(status_code=503, detail="warming up")
+            raise HTTPException(status_code=503, detail=getattr(scheduler,'storage_fault',None) or 'warming up')
         try:
-            rows = encode_examples([x.model_dump(exclude_none=True) for x in spec.examples],
-                                   request.app.state.tokenizer, spec.train.max_len)
+            # Fast tokenizer truncation/padding settings are mutable. Protect
+            # the whole formatting/masking transaction across concurrent calls.
+            with request.app.state.encoding_lock:
+                rows = encode_examples([x.model_dump(exclude_none=True) for x in spec.examples],
+                                       request.app.state.tokenizer, spec.train.max_len)
         except (ValueError, TypeError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return scheduler.submit(spec, rows)
+        with scheduler.lock:
+            if not scheduler.ready:
+                raise HTTPException(status_code=503, detail=getattr(scheduler,'storage_fault',None) or 'warming up')
+            return scheduler.submit(spec, rows)
 
     def authorized(request, job_id, authorization):
         job = request.app.state.scheduler.authorize(job_id, authorization)
@@ -90,9 +105,25 @@ def create_app(service=None, tokenizer=None):
     @app.get("/v1/jobs/{job_id}/adapter")
     def adapter(job_id: str, request: Request, authorization: str | None = Header(default=None)):
         job = authorized(request, job_id, authorization)
-        if job.status != "done" or job.adapter_dir is None:
-            raise HTTPException(status_code=409, detail="adapter not ready")
-        return Response(archive_adapter(job.adapter_dir), media_type="application/x-tar",
+        scheduler=request.app.state.scheduler
+        # Recovery can move emergency data to the store while a GET is being
+        # served. Capture one coherent location and retain its bytes reference.
+        with scheduler.lock:
+            data,key,directory=job.artifact_data,job.artifact_key,job.adapter_dir
+            if job.status != "done" or (directory is None and key is None and data is None):
+                raise HTTPException(status_code=409, detail="adapter not ready")
+        if data is not None:
+            return Response(data,media_type='application/x-tar')
+        if key is not None:
+            item = scheduler.artifacts.get(key)
+            if isinstance(item,bytes):
+                return Response(item,media_type='application/x-tar',
+                                headers={'Content-Disposition':'attachment; filename="adapter.tar"'})
+            return FileResponse(item,media_type='application/x-tar',filename='adapter.tar')
+        archive = Path(directory) / 'adapter.tar'
+        if archive.exists():
+            return FileResponse(archive, media_type='application/x-tar', filename='adapter.tar')
+        return Response(archive_adapter(directory), media_type="application/x-tar",
                         headers={"Content-Disposition": 'attachment; filename="adapter.tar"'})
 
     return app

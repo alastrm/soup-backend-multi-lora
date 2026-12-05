@@ -1,5 +1,7 @@
 """The only place the service is allowed to fetch remote model files."""
 import os
+import time
+import logging
 from pathlib import Path
 
 MODEL_ID = "Qwen/Qwen3-0.6B"
@@ -15,6 +17,7 @@ def enable_offline():
 
 
 def prepare_model():
+    started = time.monotonic()
     local = os.getenv("SOUP_MODEL_PATH")
     if local:
         model_path = str(Path(local).resolve(strict=True))
@@ -26,4 +29,5 @@ def prepare_model():
             max_workers=4,
         )
     enable_offline()
+    logging.getLogger(__name__).info('model assets ready in %.3fs (offline enabled)',time.monotonic()-started)
     return model_path

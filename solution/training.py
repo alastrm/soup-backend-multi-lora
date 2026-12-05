@@ -101,7 +101,7 @@ class Session:
 
 
 class TrainingEngine:
-    def __init__(self, base, device, pad_id, artifact_dir, micro_tokens=512, head_chunk=64, checkpointing=True):
+    def __init__(self, base, device, pad_id, artifact_dir, micro_tokens=512, head_chunk=64, checkpointing=True, memory_export=False):
         self.device = torch.device(device)
         self.base = base.requires_grad_(False)
         self.base.config.use_cache = False
@@ -114,6 +114,7 @@ class TrainingEngine:
         self.micro_tokens, self.head_chunk = micro_tokens, head_chunk
         self.sessions = {}
         self.active = None
+        self.memory_export = memory_export
 
     @classmethod
     def load(cls, model_path, device, **kwargs):
@@ -126,15 +127,12 @@ class TrainingEngine:
 
     def move_session(self, session, destination):
         for p in session.params:
-            gradient = p.grad
-            p.grad = None
-            p.data = p.data.to(device=destination, dtype=torch.float32)
-            if gradient is not None:
-                p.grad = gradient.to(destination)
-            for key, value in session.optimizer.state.get(p, {}).items():
-                # AdamW's step counter stays on CPU when capturable=False.
-                if torch.is_tensor(value) and key != "step":
-                    session.optimizer.state[p][key] = value.to(destination)
+            data=p.data.to(device=destination,dtype=torch.float32)
+            gradient=p.grad.to(destination) if p.grad is not None else None
+            state={key:value.to(destination) if torch.is_tensor(value) and key!='step' else value
+                   for key,value in session.optimizer.state.get(p,{}).items()}
+            p.grad=None; p.data=data; p.grad=gradient
+            session.optimizer.state[p].update(state)
 
     def activate(self, name, payload=None):
         if self.active == name:
@@ -218,8 +216,17 @@ class TrainingEngine:
         result = {"done_steps": session.done_steps, "loss": session.loss, "finished": finished}
         if finished:
             directory = self.artifact_dir / name
-            export_adapter(self.model, name, directory)
-            result["adapter_dir"] = str(directory)
+            if self.memory_export:
+                from peft import get_peft_model_state_dict
+                from solution.export import render_snapshot
+                state=get_peft_model_state_dict(self.model,adapter_name=name,save_embedding_layers=False)
+                state={k:v.detach().cpu().float().contiguous().clone() for k,v in state.items()}
+                config=self.model.peft_config[name].to_dict()
+                config.update(base_model_name_or_path='Qwen/Qwen3-0.6B',inference_mode=True)
+                result['artifact_bytes']=render_snapshot(config,state)
+            else:
+                export_adapter(self.model, name, directory)
+                result["adapter_dir"] = str(directory)
             self.release(name)
         return result
 
@@ -253,7 +260,7 @@ class TrainingEngine:
         # Exercise all target paths, CE, backward, AdamW, and export before ready.
         import tempfile
         previous_dir = self.artifact_dir
-        with tempfile.TemporaryDirectory() as directory:
+        with (contextlib.nullcontext(str(previous_dir)) if self.memory_export else tempfile.TemporaryDirectory()) as directory:
             self.artifact_dir = Path(directory)
             try:
                 result = self.advance("warmup", {"spec": spec, "rows": rows})
@@ -277,7 +284,7 @@ def worker_main(index, device, model_path, pad_id, artifact_dir, commands, event
         engine = TrainingEngine.load(model_path, device, pad_id=pad_id, artifact_dir=artifact_dir,
                                      micro_tokens=int(os.getenv("SOUP_MICRO_TOKENS", "2048")),
                                      head_chunk=int(os.getenv("SOUP_HEAD_CHUNK", "64")),
-                                     checkpointing=os.getenv("SOUP_CHECKPOINTING", "1") != "0")
+                                     checkpointing=os.getenv("SOUP_CHECKPOINTING", "1") != "0", memory_export=True)
         engine.warmup()
         events.put({"kind": "ready", "worker": index})
     except Exception:
@@ -290,7 +297,13 @@ def worker_main(index, device, model_path, pad_id, artifact_dir, commands, event
         name, payload = command
         try:
             result = engine.advance(name, payload)
-            events.put({"kind": "progress", "worker": index, "job_id": name, **result})
+            if 'artifact_bytes' in result:
+                data=result.pop('artifact_bytes')
+                events.put({'kind':'batch','worker':index,'results':[{'job_id':name,**result}],
+                            'metrics':{},'token_budget':engine.micro_tokens,'shared_jobs':{}})
+                events.put({'kind':'artifact','worker':index,'job_id':name,'data':data})
+            else:
+                events.put({"kind": "progress", "worker": index, "job_id": name, **result})
         except torch.OutOfMemoryError:
             if engine.retry_with_less_memory(name):
                 gc.collect()
