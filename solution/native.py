@@ -81,10 +81,11 @@ class NativeLinear(RoutedLinear):
 
 
 class NativeEngine(FlatEngine):
-    def __init__(self,*args,fuse_norm=None,zero_b=None,**kwargs):
+    def __init__(self,*args,fuse_norm=None,zero_b=None,adapter_major=None,**kwargs):
         super().__init__(*args,**kwargs)
         self.kernels=get_kernels(self.device) if self.device.type=='cuda' else None
         self.zero_b_fastpath=os.getenv('SOUP_ZERO_B_FASTPATH','1')=='1' if zero_b is None else zero_b
+        self.adapter_major=os.getenv('SOUP_ADAPTER_MAJOR','1')=='1' if adapter_major is None else adapter_major
         repeat=os.getenv('SOUP_TURING_SDPA','auto')
         self.turing_sdpa=self.kernels is not None and (repeat=='1' or repeat=='auto' and (
             torch.cuda.get_device_capability(self.device)[0]<8 or
@@ -106,6 +107,7 @@ class NativeEngine(FlatEngine):
 
     def add(self,name,payload,resident=True):
         session=super().add(name,payload,resident)
+        session.manual_grad=self.kernels is not None
         offsets={id(p):offset for p,(offset,_,_) in zip(session.leaves,session.layout)}
         layout={}
         for path,module in self.modules.items():
@@ -192,7 +194,11 @@ class NativeEngine(FlatEngine):
         for name in names:
             session=self.sessions[name]
             if session.params[0].grad is None: session.params[0].grad=torch.zeros_like(session.params[0])
+            session.manual_grad=False
+            session.bound_grad=None
             self._bind(session)
+            session.manual_grad=self.kernels is not None
+            session.reference_grad_views=True
 
     def warmup(self):
         from solution.contracts import ALL_TARGETS

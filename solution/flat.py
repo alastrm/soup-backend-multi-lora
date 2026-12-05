@@ -10,7 +10,9 @@ from solution.training import lora_config
 
 class FlatSession(SharedSession):
     def begin(self,device):
-        for leaf in self.leaves: leaf.grad=None
+        if not getattr(self,'manual_grad',False) or getattr(self,'reference_grad_views',False):
+            for leaf in self.leaves: leaf.grad=None
+            self.reference_grad_views=False
         self.bound_grad=None
         super().begin(device)
 
@@ -42,11 +44,12 @@ class FlatEngine(SharedEngine):
         flat=session.params[0]
         data=(flat.device,flat.data_ptr())
         grad=None if flat.grad is None else (flat.grad.device,flat.grad.data_ptr())
-        if data!=session.bound_data or grad!=session.bound_grad:
+        bind_grads=not getattr(session,'manual_grad',False)
+        if data!=session.bound_data or bind_grads and grad!=session.bound_grad:
             for leaf,(offset,size,shape) in zip(session.leaves,session.layout):
                 leaf.grad=None
                 if data!=session.bound_data: leaf.data=flat.data[offset:offset+size].view(shape)
-                if flat.grad is not None: leaf.grad=flat.grad[offset:offset+size].view(shape)
+                if bind_grads and flat.grad is not None: leaf.grad=flat.grad[offset:offset+size].view(shape)
             session.bound_data=data
             session.bound_grad=grad
 

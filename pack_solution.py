@@ -8,6 +8,7 @@ Tests, benchmarks, Windows tools and every unlisted file stay outside the ZIP.
 from __future__ import annotations
 
 import ast
+import argparse
 import os
 from pathlib import Path
 import stat
@@ -27,6 +28,12 @@ FILES = (
     "scheduler.py",
     "server.py",
     "shared.py",
+    "attention.py",
+    "cuda_kernels.py",
+    "cuda_math.py",
+    "flat.py",
+    "fused_norm.py",
+    "native.py",
     "training.py",
     "run.sh",
     "requirements-linux.lock",
@@ -65,8 +72,15 @@ def collect_files() -> dict[str, bytes]:
 
 
 def main() -> None:
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output',type=Path,default=OUTPUT)
+    output=parser.parse_args().output.resolve()
+    if output.suffix.lower()!='.zip':
+        raise ValueError('Output must be a .zip archive')
+    if output.name.casefold()=='solution-stable-1.7018.zip':
+        raise ValueError('The passed rollback archive is immutable')
     payloads = collect_files()
-    temporary = OUTPUT.with_suffix(".zip.tmp")
+    temporary = output.with_suffix(".zip.tmp")
     try:
         with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
             for name, data in payloads.items():
@@ -83,11 +97,11 @@ def main() -> None:
             for name, data in payloads.items():
                 if archive.read(name) != data:
                     raise ValueError(f"Archive content verification failed: {name}")
-        os.replace(temporary, OUTPUT)
+        os.replace(temporary, output)
     finally:
         if temporary.exists():
             temporary.unlink()
-    print(f"{OUTPUT}\n{OUTPUT.stat().st_size:,} bytes ({OUTPUT.stat().st_size / 1024:.2f} KiB)")
+    print(f"{output}\n{output.stat().st_size:,} bytes ({output.stat().st_size / 1024:.2f} KiB)")
     print(f"{len(payloads)} files; {sum(map(len, payloads.values())):,} bytes before compression")
     for name in payloads:
         print(name)

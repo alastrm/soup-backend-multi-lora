@@ -139,9 +139,12 @@ def main():
     p.add_argument('--quick', action='store_true', help='speed comparison on first 12 rows; NOT a reference quality gate')
     p.add_argument('--check-export-only', type=Path, help='compare existing fp32 adapters against fp16 round-trip, without training')
     p.add_argument('--export-dtype',choices=['fp16','fp32'],default='fp16')
+    p.add_argument('--jobs-file',type=Path,help='Explicit additional real-reference fixture set (test only)')
+    p.add_argument('--allow-solo',action='store_true',help='Permit a deliberately single-job diagnostic')
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     jobs, ref = fixtures()
+    if args.jobs_file: jobs=json.loads(args.jobs_file.read_text(encoding='utf-8'))['jobs']
     if args.check_export_only:
         check_precision(args.check_export_only, jobs, args.device, args.out)
         return
@@ -225,18 +228,25 @@ def main():
                     'finish_s': done[key], 'reference_train_s': r['t_train_s'],
                     'examples': len(j['examples']), 'train': j['train'], 'lora': j['lora']}
     ds = [r['delta'] for r in per.values()]
+    by_scenario={}
+    for scenario in sorted({ref['jobs'][key]['scenario'] for key in per}):
+        shifts=[entry['delta'] for key,entry in per.items() if ref['jobs'][key]['scenario']==scenario]
+        mean=sum(shifts)/len(shifts)
+        by_scenario[scenario]={'n':len(shifts),'mean_delta':mean,'max_delta':max(shifts),
+                               'pass':mean<=.01 and max(shifts)<=.10}
     shared = stats.get('shared_micro_batches', 0)
-    report = {'pass': sum(ds)/len(ds) <= .01 and max(ds) <= .10,
+    report = {'pass': all(v['pass'] for v in by_scenario.values()),'by_scenario':by_scenario,
               'real_reference': not args.quick, 'mean_delta': sum(ds)/len(ds), 'max_delta': max(ds),
               'makespan_s': max(done.values()), 'per_job': per, 'stats': stats, 'device': args.device}
     report['export_dtype']=args.export_dtype
     (args.out / 'report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
     print(json.dumps(report, indent=2), flush=True)
-    if not args.baseline:
+    if not args.baseline and not args.allow_solo:
         assert shared > 0, 'No actual shared batch observed'
         actually_shared = {k for worker in stats['workers'].values() for k,v in worker['shared_jobs'].items() if v>0}
         assert all(v['job_id'] in actually_shared for v in submitted.values()), 'A job never entered a shared batch'
-        if not args.quick: assert report['pass'], 'Real quality gate failed'
+    if not args.baseline and not args.quick:
+        assert report['pass'], 'Real quality gate failed'
 
 
 if __name__ == '__main__': main()

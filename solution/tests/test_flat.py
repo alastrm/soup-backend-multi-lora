@@ -2,6 +2,7 @@ import tempfile
 import unittest
 import torch
 import os
+import functools
 from unittest.mock import patch
 from solution.shared import SharedEngine
 from solution.flat import FlatEngine
@@ -21,10 +22,10 @@ class FlatTest(unittest.TestCase):
         torch.set_num_threads(2)
         final=[]
         with tempfile.TemporaryDirectory() as directory:
-            for cls in (SharedEngine,FlatEngine,NativeEngine):
+            for cls in (SharedEngine,FlatEngine,NativeEngine,functools.partial(NativeEngine,checkpointing=True)):
                 # Isolate optimizer/routing from separately verified RMSNorm and
                 # attention kernels, which have their own FP16 rounding paths.
-                with patch.dict(os.environ,{'SOUP_FUSED_NORM':'0','SOUP_TURING_SDPA':'0'}):
+                with patch.dict(os.environ,{'SOUP_FUSED_NORM':'0','SOUP_TURING_SDPA':'0','SOUP_ADAPTER_MAJOR':'0'}):
                     engine=cls(tiny_base().to(device=device,dtype=torch.float16 if device.startswith('cuda') else torch.float32),device,0,directory,token_budget=16)
                 for i,r in enumerate((7,13,31)):
                     engine.add('job'+str(i),work_payload(seed=70+i,r=r),resident=False)

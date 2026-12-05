@@ -17,6 +17,8 @@ from solution.shared import SharedEngine
 
 
 def main():
+    from solution.tests.engine_choice import engine_class
+    SharedEngine=engine_class()
     torch.set_num_threads(4)
     generator=torch.Generator().manual_seed(615)
     with tempfile.TemporaryDirectory() as directory:

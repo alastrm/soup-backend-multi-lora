@@ -37,8 +37,6 @@ class Job:
     work_tokens: float = 1.
     length_hint: float = 128.
     artifact_data: bytes | None = None
-    compute_cost: float = 1.
-    reservation: int | None = None
 
 
 def choose_job(jobs, worker):
@@ -114,13 +112,6 @@ class Scheduler:
                       rows, len(self.jobs), deadline, spec.total_steps)
             job.work_tokens = sum(len(r['input_ids']) for r in rows)*spec.train.epochs
             job.length_hint = sum(len(r['input_ids']) for r in rows)/len(rows)
-            # Relative work model: frozen GEMMs + attention's L^2 term + LoRA
-            # rank/target work. It uses request data only, no reference timings.
-            target_width={'q_proj':3,'k_proj':2,'v_proj':2,'o_proj':3,
-                          'gate_proj':4,'up_proj':4,'down_proj':4}
-            fraction=sum(target_width[t] for t in spec.lora.targets)/22.
-            job.compute_cost=job.work_tokens*(1+.14*spec.lora.r/64*fraction)+(
-                sum(len(r['input_ids'])**2 for r in rows)*spec.train.epochs/4096)+job.total_steps*64
             self.jobs[jid] = job
             return {"job_id": jid, "token": job.token, "tier": spec.tier, "deadline": deadline}
 
@@ -191,7 +182,6 @@ class Scheduler:
             self.last_job[worker] = job.job_id
 
     def _dispatch_shared(self):
-        if os.getenv('SOUP_SCHEDULER','stable')=='cost': return self._dispatch_cost()
         remaining=lambda j: j.work_tokens*max(0,1-j.done_steps/j.total_steps)
         fast_load=lambda worker: sum(remaining(j) for j in self.jobs.values()
              if j.owner==worker and j.status in {'queued','running'} and not j.exporting and j.spec['tier']=='fast')
@@ -223,42 +213,6 @@ class Scheduler:
             self.last_job[worker] = group[0].job_id
             self.commands[worker].put(command)
             self.busy[worker] = True
-
-    def _dispatch_cost(self):
-        """Online load reservations, long batch work first, fast preemption unchanged."""
-        remaining=lambda j:j.compute_cost*max(0,1-j.done_steps/j.total_steps)
-        active=[j for j in self.jobs.values() if j.status in {'queued','running'} and not j.exporting]
-        load=[sum(remaining(j) for j in active if j.owner==w) for w in range(len(self.devices))]
-        fast_load=[sum(remaining(j) for j in active if j.owner==w and j.spec['tier']=='fast') for w in range(len(self.devices))]
-        waiting=sorted((j for j in active if j.owner is None),
-            key=lambda j:(j.spec['tier']!='fast',remaining(j) if j.spec['tier']=='fast' else -remaining(j),j.sequence))
-        for j in waiting:
-            worker=min(range(len(self.devices)),key=lambda w:(fast_load[w] if j.spec['tier']=='fast' else load[w],
-                load[w],self.busy[w]))
-            j.reservation=worker; load[worker]+=remaining(j)
-            if j.spec['tier']=='fast': fast_load[worker]+=remaining(j)
-        now=time.time()
-        for worker in sorted(range(len(self.devices)),key=lambda w:(self.busy[w],load[w])):
-            if self.busy[worker]: continue
-            def priority(j):
-                urgent=j.deadline-now<60
-                return (j.spec['tier']!='fast',not urgent,
-                    j.deadline if urgent else remaining(j) if j.spec['tier']=='fast' else -remaining(j),j.sequence)
-            eligible=sorted((j for j in active if not j.in_flight and
-                (j.owner==worker or j.owner is None and j.reservation==worker)),key=priority)
-            group=eligible[:int(os.getenv('SOUP_CANDIDATE_JOBS','8'))]
-            if not group: continue
-            command=[]
-            for j in group:
-                payload={'spec':j.spec,'rows':j.rows} if j.owner is None else None
-                command.append((j.job_id,payload))
-                j.owner,j.in_flight,j.status=worker,True,'running'
-                if payload is not None: j.rows=[]
-            previous=self.jobs.get(self.last_job[worker])
-            if previous and previous.status=='running' and previous.spec['tier']=='batch' and group[0].spec['tier']=='fast':
-                self.preemptions+=1
-            self.last_job[worker]=group[0].job_id
-            self.commands[worker].put(command); self.busy[worker]=True
 
     def _loop(self):
         while not self.stopping.is_set():

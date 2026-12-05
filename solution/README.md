@@ -1,31 +1,61 @@
-# Этап 3: shared Multi-LoRA, ограниченное хранилище и быстрый старт
+# Stage 3: shared Multi-LoRA with native CUDA routing
 
-Финальный локальный аудит 2026-12-05: 36 unit-тестов, CPU/CUDA isolation,
-offload/OOM recovery, r64/1024 memory budget, ENOSPC export stress и четыре полные
-real-reference задачи прошли. Итоговые mean/max validation deltas:
-**-0.00291643 / +0.00087415**, fp16 round-trip delta=0.0.
-Это проверки на RTX 4060 Laptop, не новый результат Kaggle.
-Контролируемый A/B не подтвердил существенного ускорения относительно прежнего
-Stage 3; новые изменения направлены на надёжность. Подробные числа и английская
-hypothesis table находятся в `EXPERIMENTS.md`.
+Проверенная пользователем версия на Kaggle 2×T4: score **1.7018**, SLA 186/186,
+API/quality/isolation PASS, cold startup 62 s. Её неизменный архив —
+`solution-stable-1.7018.zip`, локальный Git tag — `passed-1.7018`.
+Текущий native-вариант имеет локально измеренное ускорение на RTX 4060 Laptop;
+результат нового официального запуска на T4 пока неизвестен. Методика, числа,
+ограничения и английская hypothesis table находятся в `EXPERIMENTS.md`.
 
 Полный финальный набор локальных проверок (при свободном порте 8000):
 
 ```powershell
-.\.venv\Scripts\python.exe -B -m solution.tests.run_final --recheck
+.\.venv\Scripts\python.exe -B -m solution.tests.regression_competitive
 ```
 
 Скрипт сам запускает/останавливает сервис, проверяет настоящие `harness/reference.json`
-fixtures и пишет логи в `quick/final-recheck/`. Тесты остаются в репозитории и не
+fixtures и пишет логи в `quick/competitive-regression/`. Тесты остаются в репозитории и не
 входят в архив сервиса.
 
 ## Чистый архив для Kaggle
 
-Из корня репозитория: `python -B pack_solution.py`. Скрипт собирает `solution.zip`
-с папкой `solution/` по явному списку из 16 файлов: код сервиса, run.sh, оба
+Из корня репозитория: `python -B pack_solution.py --output solution-optimized.zip`.
+Скрипт собирает архив с папкой `solution/` по явному списку из 22 файлов: код сервиса, run.sh, оба
 Linux lock-файла и документация. Тесты, benchmarks, Windows-инструменты, веса,
 адаптеры и кэши в архив не входят. Перед упаковкой проверяются LF у shell-скриптов,
 наличие локальных Python-зависимостей и целостность ZIP.
+
+## Compute backend and T4 compatibility
+
+`SOUP_COMPUTE_BACKEND=auto` выбирает native CUDA при доступном NVRTC, иначе
+FlatEngine на стандартном PyTorch. Для проверяемого запуска native без незаметного
+fallback используйте `SOUP_COMPUTE_BACKEND=native`; `flat` и `stable` позволяют
+диагностировать отдельно native kernels и прежний движок. Выбор виден в `/v1/stats`.
+Код NVRTC компилируется в PTX `compute_75` до readiness; nvcc, Triton и сетевые
+загрузки компилятора не нужны. GEMM выполняет cuBLAS через PyTorch.
+
+Один FP32 буфер на пользователя содержит LoRA и имеет отдельные FP32 AdamW moments.
+Native forward/backward устраняет autograd-графы stack/pad/cast; CUDA reduction
+пишет только в градиент владельца строки без atomics. Frozen RMSNorm объединён
+в CUDA kernels с FP32 статистикой и FP16 границами округления. На Turing явное
+повторение KV-heads делает memory-efficient SDPA доступным без FlashAttention;
+attention masks и position IDs остаются стандартными Qwen. У коротких batched
+строк правый padding округляется до 8, при выборе учитывается именно этот размер.
+
+`SOUP_FUSED_NORM=0`, `SOUP_TURING_SDPA=0`, `SOUP_ZERO_B_FASTPATH=0` и
+`SOUP_ADAPTER_MAJOR=0` отключают отдельные измеренные оптимизации. Последняя
+уплотняет текущий логический шаг, не переносит примеры между шагами и сохраняет
+fast/aging ограничения. Token budgets и GPU scheduling оставлены проверенными:
+2560 на T4, 1024 на локальной 8 GiB GPU, safety cap 2048 для длинных r64 строк.
+
+Запуск официального стенда после распаковки в `/kaggle/working`:
+
+```bash
+export SOUP_COMPUTE_BACKEND=native
+bash harness/run_stand.sh /kaggle/working/solution /kaggle/working/stand-out-optimized
+```
+
+Стенд сам вызывает `solution/run.sh`; отдельный сервер параллельно запускать не надо.
 
 `.gitignore` исключает runtime-файлы из Git, но не удаляет их с диска.
 Production хранит готовые tar преимущественно в RAM; дисковый spill идёт в уникальную

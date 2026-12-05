@@ -217,9 +217,14 @@ class SharedEngine:
                    if forced else sorted({c[3] for c in candidates if c[2]==0}))
         best,best_score = [],-1
         for anchor in anchors:
-            ordered=sorted(candidates,key=lambda c:(c[0] is not forced if forced else False,
-                 c[0].spec['tier']!='fast' if fast else False,
-                 c[2]!=0,abs(math.log(max(1,c[3])/max(1,anchor))),c[0].sequence,c[2]))
+            major=getattr(self,'adapter_major',False)
+            def priority(c):
+                prefix=(c[0] is not forced if forced else False,c[0].spec['tier']!='fast' if fast else False)
+                if major:
+                    first=len(c[0].rows[c[0].pending[0]]['input_ids'])
+                    return prefix+(abs(math.log(max(1,first)/max(1,anchor))),c[0].sequence,c[2])
+                return prefix+(c[2]!=0,abs(math.log(max(1,c[3])/max(1,anchor))),c[0].sequence,c[2])
+            ordered=sorted(candidates,key=priority)
             selected=[]; length=0; real=0; fast_tokens=0
             deferred=[]
             for s,index,pos,size in ordered:
@@ -438,6 +443,7 @@ def worker_main(index,device,model_path,pad_id,artifact_dir,commands,events):
         info={'backend':type(engine).__name__,'fused_norm':bool(extra.get('fuse_norm',False)),
               'turing_sdpa':getattr(engine,'turing_sdpa',False),'pad_multiple':getattr(engine,'pad_multiple',1),
               'zero_b_fastpath':getattr(engine,'zero_b_fastpath',False),
+              'adapter_major':getattr(engine,'adapter_major',False),
               'kernel_target':'compute_75' if type(engine).__name__=='NativeEngine' else None}
         events.put({'kind':'ready','worker':index,'metrics':{**engine.metrics,**info}})
     except Exception:

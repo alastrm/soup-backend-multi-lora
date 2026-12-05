@@ -94,6 +94,8 @@ def replay(models,directory,mode,seed):
 
 
 def main():
+    if not hasattr(Scheduler,'_dispatch_cost'):
+        raise SystemExit('Cost policy was rejected. Reproduce this experiment from research commit 93851f2.')
     torch.set_num_threads(4); torch.cuda.set_per_process_memory_fraction(.8)
     base=AutoModelForCausalLM.from_pretrained(prepare_model(),local_files_only=True,dtype=torch.float16,attn_implementation='sdpa').to('cuda:0')
     models=[base,copy.deepcopy(base)]

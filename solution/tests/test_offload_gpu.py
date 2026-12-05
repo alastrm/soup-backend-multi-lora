@@ -7,6 +7,8 @@ from solution.tests.test_training import tiny_base, work_payload
 
 
 def main():
+    from solution.tests.engine_choice import engine_class
+    SharedEngine=engine_class()
     torch.set_num_threads(2)
     snapshots=[]
     with tempfile.TemporaryDirectory() as directory:
@@ -26,7 +28,7 @@ def main():
                 e.residency(set())
                 assert all(p.device.type=='cpu' for p in s.params)
                 original_to=torch.Tensor.to
-                failed_gradient=s.params[1].grad
+                failed_gradient=s.params[min(1,len(s.params)-1)].grad
                 def fail_mid_migration(tensor,*args,**kwargs):
                     if tensor is failed_gradient:
                         raise torch.OutOfMemoryError('injected partial CUDA migration')

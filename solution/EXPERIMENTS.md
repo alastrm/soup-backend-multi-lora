@@ -413,3 +413,151 @@ hot-set сохранены, неподтверждённые архитекту�
 
 Raw measurements are consolidated in `solution/benchmarks/final_audit.json` (not
 included in delivery ZIP). No local result is substituted for a Kaggle score.
+
+## Competitive-throughput iteration — 2026-12-05
+
+### Immutable official checkpoint
+
+The user reports a full official **Kaggle 2×Tesla T4** pass for the preceding
+implementation: score **1.7018**, steady **1.5189**, burst **2.6310**, hetero
+**1.1292**, tiny **1.8587**, fast p95 **2.173**, cold startup **62 seconds**.
+SLA **186/186**, API/quality/isolation PASS, all adapters delivered. GPU-hours
+were respectively **0.1446 / 0.1852 / 0.2068 / 0.1066**; maximum batch waits
+were burst **333 s**, hetero **209 s**. These are user-supplied Kaggle observations,
+not measurements made by this local agent.
+
+Before any optimization, every file in the supplied ZIP was compared with source.
+The rollback commit is **1a929d5**, annotated tag **passed-1.7018**. The separate
+immutable `solution-stable-1.7018.zip` is **51,363 bytes**, SHA256
+`0e27591a595c1623bd052901968f23dd80478e5899e9523cfa36b07571f8aea6`.
+No GitHub/Kaggle login, API or push was used during this iteration.
+
+### What the score can and cannot improve
+
+The supplied scorer charges both GPUs over the complete scenario makespan,
+including the fixed arrival span. With every job already in SLA, throughput score
+improvements come from reducing the last-completion tail; fast p95 is a tiebreak.
+Analysis of the public reference (test-side only, never imported by the service):
+
+| Scenario | Arrival-span lower bound, s | Observed makespan from rounded GPU-hours, s | Tail, s | Zero-training ratio upper bound |
+|---|---:|---:|---:|---:|
+| Steady | 222.510 | 260.280 | 37.770 | 1.7767 |
+| Burst | 275.000 | 333.360 | 58.360 | 3.1893 |
+| Hetero | 334.052 | 372.240 | 38.188 | 1.2583 |
+| Tiny | 156.205 | 191.880 | 35.675 | 2.2832 |
+
+The geometric ceiling from release times alone is approximately **2.0087** for
+this public schedule, even with zero training/export/polling latency. Therefore
+2.2 is impossible on this schedule under unchanged scoring; this is not an upper
+bound on an unknown hidden schedule. The actual attainable score is lower.
+No reference timing, scenario identifier, seed-specific dispatch or future arrival
+knowledge is used by production code.
+
+### Local methodology and accepted implementation
+
+Hardware: **RTX 4060 Laptop, 8 GiB, Windows WDDM**, torch **2.6.0+cu124**, four CPU
+threads, one actual GPU. These results do not establish two-T4 performance or SLA.
+The benchmark loads real frozen Qwen3 once, warms each engine, alternates variant
+order for three repeats, then measures complete adapter training and CPU snapshots.
+The stable class is loaded directly from the immutable ZIP. Both use 1024-token
+budgets, exact assistant-token normalization, FP32 LoRA/AdamW, identical seeds and
+logical optimizer steps. Synthetic fixtures use generic tokens, not benchmark IDs.
+
+NativeEngine stores one contiguous FP32 parameter/gradient vector and independent
+AdamW moments per user. This replaces hundreds of small optimizer/norm/transfers
+with vector operations. Explicit LoRA autograd uses cuBLAS GEMM/bmm, a fused
+FP32-to-FP16 packing kernel and a deterministic per-owner FP32 gradient reduction.
+There are no cross-user atomics or shared optimizer states. Mixed odd ranks,
+missing targets and unequal alpha/r retain independent routing. Manual gradients
+avoid allocating hundreds of leaf-gradient views at each logical step.
+
+Frozen RMSNorm uses fused forward/backward with FP32 statistics and the original
+FP16 rounding boundaries. Fresh zero-initialized B permits an exact first-step
+shortcut: compute gB, omit zero delta/gA/gX; weight decay and every optimizer update
+still run. The selector groups rows of the same current logical step more densely
+within length/fast/aging constraints; it never moves a row between optimizer steps.
+
+On Turing, HF's GQA SDPA dispatch can fall back to quadratic math attention when
+FlashAttention is absent. Explicit KV-head expansion keeps PyTorch memory-efficient
+SDPA eligible. Standard independent row masks/position IDs are retained and padded
+lengths are aligned to eight. A forced efficient-SDPA probe rejected native GQA
+and accepted expanded heads on the available build. The isolated length-1024
+attention probe fell from about **20.25 to 4.02 ms**; this is an operator probe,
+not a whole-model or T4 speed claim. T4-specific reasoning follows the
+[NVIDIA Turing guide](https://docs.nvidia.com/cuda/turing-tuning-guide/index.html)
+and [PyTorch SDPA contract](https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.scaled_dot_product_attention.html).
+
+Custom kernels compile header-free PTX **compute_75**, before readiness, through
+[NVRTC](https://docs.nvidia.com/cuda/nvrtc/index.html). No nvcc, compiler downloads,
+FlashAttention or torch.compile dependency is introduced. Linux lookup covers
+pip NVIDIA wheels, torch/lib, CUDA toolkit, conda-prefix and system libraries.
+Auto mode falls back to ordinary PyTorch FlatEngine if NVRTC is unavailable;
+strict `SOUP_COMPUTE_BACKEND=native` instead fails startup visibly. Worker context
+is selected explicitly for CUDA launches. Two actual GPUs were not available.
+
+### Controlled final A/B
+
+`quick/competitive-final-ab.json`; median of three alternating repeats, seconds.
+Both variants' decoder/optimizer/snapshot work is included. Export serialization
+is covered separately by the real HTTP and ENOSPC tests.
+
+| Synthetic workload | Passed engine | Optimized engine | Local speedup | Peak allocated GiB, before → after |
+|---|---:|---:|---:|---:|
+| Uniform: 4 users, r16 all-linear, ~128 tokens | 2.2490 | 1.4162 | 1.588× | 4.461 → 3.807 |
+| Heterogeneous: r4/8/32/64, qv/attention/all, 96–256 tokens | 2.9460 | 2.0000 | 1.473× | 5.282 → 3.833 |
+| Wider steps: all-linear, batch 8, 256–448 tokens | 5.0902 | 3.3799 | 1.506× | 4.557 → 3.422 |
+| Small all-linear: 8 users, r8/16, batch 1/2, 32 tokens | 5.0482 | 2.6805 | 1.883× | 3.704 → 3.214 |
+
+Small-workload repeat ranges were 4.768–7.204 s versus 2.670–3.375 s: desktop
+noise/thermal variability is visible, so the median is not a precision estimate.
+These fixtures are not the official scenario replays. Earlier `tiny` synthetic
+logs use r4 qv and must not be relabelled as official Tiny or the all-linear test.
+
+A separate instrumented three-epoch profile, before the final row-selection change,
+measured uniform wall time **6.153 → 3.711 s** and heterogeneous **8.111 → 5.279 s**.
+Uniform decoder backward host time **3.367 → 1.656 s**, clip **0.0647 → 0.0092 s**,
+optimizer **0.0409 → 0.0063 s**, snapshot **0.1669 → 0.0306 s**. Tokenization of 64
+examples took **0.1445 s** before; it is not the dominant cost. Residency did not
+uniformly improve (host **0.130 → 0.229 s**) and remains a possible bottleneck.
+CUDA event spans include host submission gaps; nested spans must not be summed as
+GPU utilization or pure kernel time. No utilization percentage is inferred from them.
+
+### Hypothesis table for writeup
+
+| Hypothesis | Controlled test | Measured result | Decision |
+|---|---|---|---|
+| Flatten independent FP32 LoRA tensors to reduce optimizer/clip/copy overhead. | Same initialized leaves and steps; CPU/CUDA final-weight, offload and state tests; real-Qwen A/B. | Clip/optimizer host costs fell ~7×/~6× in the instrumented uniform fixture; real quality gates retained. | Accept. No shared moments or changed AdamW hyperparameters. |
+| Remove differentiable stack/pad/cast routing graphs using explicit batched derivatives. | Mixed ranks/targets/odd ranks, unequal scaling, garbage-neighbor derivatives and real references. | Combined final native path gives 1.47–1.88× local median speedups across the listed fixtures. | Accept. GEMM stays in cuBLAS; per-user gradients FP32. |
+| Fuse frozen Qwen RMSNorm. | Widths 32/128/1024 forward and input-gradient oracle; whole-model A/B and quality. | Removes repeated elementwise/reduction launches; included in final accepted native measurements. | Accept; FP32 statistics and FP16 boundaries preserved. |
+| Expand GQA heads to enable efficient attention on Turing. | Forced backend eligibility plus isolated 1024-token attention forward/backward. | ~20.25 → 4.02 ms locally; default FlashAttention is unavailable in this Windows build. | Accept for SM75 or builds without FlashAttention; T4 gain still requires measurement. |
+| Exploit exactly zero initial LoRA B without changing training. | Same model/norm/SDPA path, five alternating trials and exact optimizer tests. | Uniform 1.4748 → 1.4099 s; heterogeneous 2.1391 → 2.1415, small qv 0.6962 → 0.7079 (noise). | Accept as a small first-step shortcut, not a general 5% claim. |
+| Fill current user steps more densely within length buckets. | Three alternating routing-only trials; fast/aging unchanged. | Heterogeneous 2.1023 → 1.9998 s; wider-step 3.5201 → 3.2858 s. Padded tokens 9216 → 8640 and 17664 → 16960. | Accept, subject to final native regression. |
+| Packed variable-length attention plus grouped user LoRA will beat padded bmm. | Complete prototype, correct position IDs/cu_seqlens; hard isolation; safe 1536-token A/B. | Uniform 1.5298 → 1.6491 s, heterogeneous 2.0955 → 2.1952, small qv 0.7109 → 0.7183. Extra gathers/launches outweighed padding savings. | Reject; removed from service. Prototype retained in commit d5632e4. |
+| Cost-aware LPT reservations improve two-worker makespan. | Actual Qwen work quanta replayed on TWO VIRTUAL workers, sequentially on ONE physical GPU; three generated seeds. | Stable 5.4007/5.6147/6.5613 s versus cost 6.3388/6.0752/6.2038; generally worse despite some fast gains. | Reject; restore passed dispatcher. Research code in commit 93851f2. Not a physical multi-GPU result. |
+| Increasing token budget to 3072 gives a reliable local win. | Initial packed/native trials on 8 GiB WDDM. | >8 GiB allocations silently paged into host memory; timings contaminated. | Inconclusive, discard those timings. Enforce 80% allocator cap locally; retain tested T4 2560 default. |
+| torch.compile/CUDA graphs are necessary for launch reduction. | Architectural feasibility review against dynamic ranks, residency, export lifetimes, startup and local Windows build. | No controlled gain established; no compiler/graph benchmark claimed. Native kernels already remove the measured overhead. | Do not introduce an unmeasured dependency or graph-capture complexity. |
+
+### Quality anomalies are retained, not filtered
+
+Before the final selector, five property-selected real extremes included r64
+attention/512, r64 all-linear/128, r8 all-linear/1024 with two epochs, tiny batch1,
+and the largest burst dataset. Individual max delta **+0.0115072**, overall mean
+**+0.00092146**; heterogeneous sample mean **-0.00223941** and tiny **-0.00018169**.
+The **one-job burst subset mean failed +0.01**, despite passing the individual
++0.10 bound. A separate saved-service diagnostic on that job (Stage-1 conservative
+512-token/checkpoint/head64 configuration, not a controlled timing baseline) also
+gave **+0.0120498**. No tolerance was relaxed or fixture dropped.
+
+The complete **56-job burst** reference gate, all submitted concurrently to one
+local GPU before the final selector, passed: mean **+0.00106901**, max **+0.02373469**,
+all jobs actually shared, zero OOM/overflow, **427.063 s** training makespan.
+This simultaneous-arrival stress has different releases and GPU count from the
+official harness and must not be interpreted as Kaggle SLA or score.
+
+The strict flat-optimizer unit oracle initially failed when the selector changed
+its microbatch shapes (FP16 GEMM reductions differed by up to 7.33e-6). It now fixes
+the same selector, norm and attention backend on both sides to isolate optimizer
+and routing math, including checkpointing. The default selector remains enabled in
+the separate real quality/isolation/HTTP tests; numerical tolerances are unchanged.
+The memory stress fixture now includes a remainder row per user so the new
+same-user filling policy exercises both worst-length memory and genuine sharing.

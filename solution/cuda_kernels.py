@@ -6,6 +6,7 @@ independent adapter weights and reduce their gradients into FP32 user buffers.
 import ctypes as C
 import ctypes.util
 import os
+import sys
 from pathlib import Path
 import torch
 from solution.cuda_math import SOURCE as MATH_SOURCE
@@ -94,6 +95,8 @@ def nvrtc_library():
         candidates=sorted((root.parent/'nvidia/cuda_nvrtc/lib').glob('libnvrtc.so*'))
         candidates+=list((root/'lib').glob('libnvrtc.so*'))
         candidates+=list(Path('/usr/local/cuda/lib64').glob('libnvrtc.so*'))
+        candidates+=list((Path(sys.prefix)/'lib').glob('libnvrtc.so*'))
+        candidates+=list(Path('/usr/lib/x86_64-linux-gnu').glob('libnvrtc.so*'))
     found=C.util.find_library('nvrtc')
     names=[str(p) for p in candidates]+([found] if found else [])
     errors=[]
@@ -105,7 +108,8 @@ def nvrtc_library():
 
 class Kernels:
     def __init__(self,device):
-        self.device=torch.device(device)
+        requested=torch.device(device)
+        self.device=torch.device('cuda',requested.index if requested.index is not None else torch.cuda.current_device())
         self.nvrtc=nvrtc_library()
         self.driver=C.WinDLL('nvcuda.dll') if os.name=='nt' else C.CDLL('libcuda.so.1')
         n=self.nvrtc
@@ -153,17 +157,22 @@ class Kernels:
         parameters=(C.c_void_p*len(arguments))(*[C.addressof(a) for a in arguments])
         count=rows*rank*(input+output)
         blocks=min(65535,(count+255)//256)
-        stream=torch.cuda.current_stream(self.device).cuda_stream
-        self.check(self.driver.cuLaunchKernel(self.functions[name],blocks,1,1,256,1,1,0,
-            C.c_void_p(stream),parameters,None),name)
+        self._submit(name,blocks,256,parameters)
 
     def rms(self,name,tensors,rows,width,epsilon=None):
         arguments=[C.c_void_p(t.data_ptr()) for t in tensors]+[C.c_int(rows),C.c_int(width)]
         if epsilon is not None: arguments.append(C.c_float(epsilon))
         parameters=(C.c_void_p*len(arguments))(*[C.addressof(a) for a in arguments])
         threads=256 if width>=256 else 128 if width>=128 else 32
+        self._submit(name,rows,threads,parameters)
+
+    def _submit(self,name,blocks,threads,parameters):
+        # The function handle belongs to this CUDA context. Autograd may invoke
+        # a backward from a thread whose previous current device was different.
+        if torch.cuda.current_device()!=self.device.index:
+            with torch.cuda.device(self.device): return self._submit(name,blocks,threads,parameters)
         stream=torch.cuda.current_stream(self.device).cuda_stream
-        self.check(self.driver.cuLaunchKernel(self.functions[name],rows,1,1,threads,1,1,0,
+        self.check(self.driver.cuLaunchKernel(self.functions[name],blocks,1,1,threads,1,1,0,
             C.c_void_p(stream),parameters,None),name)
 
 
@@ -171,5 +180,6 @@ class Kernels:
 _CACHE={}
 def get_kernels(device):
     index=torch.device(device).index
+    if index is None: index=torch.cuda.current_device()
     if index not in _CACHE: _CACHE[index]=Kernels(device)
     return _CACHE[index]

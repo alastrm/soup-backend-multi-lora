@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import time
+import argparse
 from unittest.mock import patch
 import torch
 from transformers import AutoTokenizer
@@ -14,6 +15,7 @@ from solution.tests.benchmark_final import workload
 
 
 def main():
+    parser=argparse.ArgumentParser(); parser.add_argument('--engine',default='stable',choices=['stable','native']); args=parser.parse_args()
     torch.set_num_threads(4)
     path=prepare_model()
     tokenizer=AutoTokenizer.from_pretrained(path,local_files_only=True)
@@ -23,9 +25,14 @@ def main():
     encoding=time.perf_counter()-t
     records=[]
     with tempfile.TemporaryDirectory() as directory:
-        engine=SharedEngine.load(path,'cuda:0',pad_id=0,artifact_dir=directory)
+        cls=SharedEngine
+        if args.engine=='native':
+            from solution.native import NativeEngine
+            cls=NativeEngine
+        engine=cls.load(path,'cuda:0',pad_id=0,artifact_dir=directory)
         engine.warmup()
         for hetero in (False,True):
+            for key in engine.metrics: engine.metrics[key]=0
             timings=collections.defaultdict(list)
             def wrap(name,fn):
                 def call(*args,**kwargs):
@@ -64,7 +71,7 @@ def main():
                 records.append(record); print(json.dumps(record,indent=2),flush=True)
             finally:
                 for p in reversed(patches): p.stop()
-        Path('quick/competitive-profile.json').write_text(json.dumps(records,indent=2),encoding='utf-8')
+        Path('quick/competitive-profile'+('-native' if args.engine=='native' else '')+'.json').write_text(json.dumps(records,indent=2),encoding='utf-8')
 
 
 if __name__=='__main__': main()
