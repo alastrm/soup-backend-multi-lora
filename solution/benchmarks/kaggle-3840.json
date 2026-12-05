@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-05",
+  "provenance": "Participant-reported Kaggle experiment; only score and tiebreak supplied",
+  "token_budget": 3840,
+  "score": 1.8677,
+  "tiebreak_fast_p95": 1.609,
+  "decision": "rejected; final native default 2560 retained",
+  "scenario_metrics": null,
+  "gate_details": null
+}

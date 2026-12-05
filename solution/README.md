@@ -27,10 +27,11 @@ Linux lock-файла и документация. Тесты, benchmarks, Windo
 
 ## Compute backend and T4 compatibility
 
-`SOUP_COMPUTE_BACKEND=auto` выбирает native CUDA при доступном NVRTC, иначе
-FlatEngine на стандартном PyTorch. Для проверяемого запуска native без незаметного
-fallback используйте `SOUP_COMPUTE_BACKEND=native`; `flat` и `stable` позволяют
-диагностировать отдельно native kernels и прежний движок. Выбор виден в `/v1/stats`.
+Обычный `bash run.sh` выбирает проверенный `native` backend без дополнительных
+переменных. Ошибка NVRTC останавливает startup вместо незаметного fallback.
+Явные `SOUP_COMPUTE_BACKEND=auto`, `flat` и `stable` оставлены для диагностики.
+Вычислительные Python-модули и lock-файлы сохранены из `312ed9e` без изменений.
+Выбор backend виден в `/v1/stats`.
 Код NVRTC компилируется в PTX `compute_75` до readiness; nvcc, Triton и сетевые
 загрузки компилятора не нужны. GEMM выполняет cuBLAS через PyTorch.
 
@@ -51,8 +52,7 @@ attention masks и position IDs остаются стандартными Qwen. 
 Запуск официального стенда после распаковки в `/kaggle/working`:
 
 ```bash
-export SOUP_COMPUTE_BACKEND=native
-bash harness/run_stand.sh /kaggle/working/solution /kaggle/working/stand-out-optimized
+bash harness/run_stand.sh /kaggle/working/solution /kaggle/working/stand-out
 ```
 
 Стенд сам вызывает `solution/run.sh`; отдельный сервер параллельно запускать не надо.
@@ -289,6 +289,7 @@ Loss остаётся на GPU до конца шага. CPU snapshot копир
 `max(60, 3*T_reference)` при подсчёте SLA.
 
 Отправленная оптимизированная сборка прошла полный официальный стенд на 2×T4
-с score 1.8763 и startup 69 s. Дополнительная конфигурация 3840 токенов ещё
-не проверена на Kaggle. Новые локальные изменения вычислительного кода после
-этого результата потребуют отдельной регрессии и официального прогона.
+с score 1.8763 и startup 69 s. Проверка 3840 токенов дала score 1.8677 и fast
+p95 1.609, поэтому финальный бюджет — 2560. В финальной сдаче вычислительные
+Python-модули и lock-файлы сохранены из 312ed9e; в launcher закреплён native.
+Английский writeup и Notebook находятся в корне репозитория и submission/.

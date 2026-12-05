@@ -1,0 +1,53 @@
+{
+  "compute_revision": "312ed9edee2c17af1a6ba694fa160bafcb7528a7",
+  "frozen_python_and_locks_sha256_lf": {
+    "__init__.py": "b34f56b5b29d800372033d6d30fc7e39154dc6406c8f96bcb79cc1135574e13a",
+    "bootstrap.py": "c506b7059997394a44c2c94f1dd00ce20a3892b303561c5329805e6612ad5251",
+    "artifacts.py": "ad4452d4ae0637f784dc79b741a2cf1a9c2bbb29dc6b0f1b5198c59dbade62ad",
+    "install_runtime.py": "26576e25abb5e3c3cb214d389c871e90185a456726504a453490b29cfa1aae6a",
+    "contracts.py": "e4aa2b24a23e802397bd1da0b605a86a3ce1461435818f9024de4ab5d86c393f",
+    "data.py": "c00d432967d53928cc6820a08f2da290499601c2b79c73cfafca9d3bc21dc9df",
+    "export.py": "b290c0fab4054a4a80423b8cef23186d2edfef039aadf525f909ffea9dcfe93e",
+    "scheduler.py": "9b19aed532cfa6bf36230b85c569c093fcd93f81c1634bb52cdbf3e0b3d2343b",
+    "server.py": "bb22c0e96b199cc4b608f0d03defc9c2a97e116943a45c6cc43f669423417f2d",
+    "shared.py": "8a3ef3f905b6688bda40814de7d7164fc3c8ec4ac23d29a028fe0a8819385036",
+    "attention.py": "48533ee620dc1ab14181e90a390b24c97b32eeb93a67432c7a9fc3fbede3b55b",
+    "cuda_kernels.py": "797ef387a434d903c00d142ffbc12a98a26496122f0b33bf8bee0bcdd3c60c47",
+    "cuda_math.py": "89057236896fd648841bef87e03c1aa9b008a48bcc90ca1400a3aa007adb811d",
+    "flat.py": "0d9d627b686a7b55ea26e70ae8f481245cab524d5f01ca30110ed7776b1a4332",
+    "fused_norm.py": "303cba491897baa895389140db6178c3bb5fc4a897877c1f16038a71491c4058",
+    "native.py": "71e20a76effabf55f5bba9c828c12a4a8a8ded3a4b78469c678c4d71cd28ce34",
+    "training.py": "04fdb9c375d5b3fbe6c138eb1acb756956153873508e2e8dd9a7623422617a89",
+    "requirements-linux.lock": "ca13122a58c32eaded90b5a3e716ac95c06e0c3ec48051666d1fd195aa522ab1",
+    "requirements-cuda.lock": "a665d86e293e812491d965e383f62fcdc5c3e421fa447897a206dc482f105a0f"
+  },
+  "launcher_only_change": "export SOUP_COMPUTE_BACKEND=\"${SOUP_COMPUTE_BACKEND:-native}\"",
+  "production_import_and_literal_scan": "PASS",
+  "caveat": "Static scan plus manual I/O/call-path review, not a sandbox proof or packet trace",
+  "pass": true,
+  "final_choice": "native-default",
+  "token_budget_t4": 2560,
+  "max_rows": 16,
+  "head_chunk": 256,
+  "checkpointing_default": false,
+  "confirmed_kaggle": {
+    "score": 1.8763,
+    "fast_p95": 1.477,
+    "startup_s": 69,
+    "all_gates": true,
+    "delivered": "186/186",
+    "provenance": "user report"
+  },
+  "rejected_budget_3840": {
+    "score": 1.8677,
+    "fast_p95": 1.609,
+    "other_metrics_not_supplied": true
+  },
+  "local_checks": {
+    "unit_tests": 43,
+    "unit_result": "PASS",
+    "launcher_smoke": "PASS: bash run.sh, installed wheels/cached model, no backend/token overrides",
+    "startup_s": 22.007
+  },
+  "full_kaggle_rerun_after_launcher_change": false
+}

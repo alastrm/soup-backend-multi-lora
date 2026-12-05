@@ -709,3 +709,31 @@ it must not be interpreted as pure queue waiting or GPU idle time.
 Structured official evidence: `solution/benchmarks/kaggle-1.8763.json` (excluded
 from the service ZIP). Runtime code and dependencies are unchanged; the retained
 local 43-test regression and the user's official run remain the validation basis.
+
+## Submission freeze — native default, no further optimization
+
+The participant reported the subsequent Kaggle **3840-token** experiment:
+score **1.8677**, mean fast p95 **1.609**. Only those two metrics were supplied;
+no per-scenario values, quality details or retry counters are invented. Relative
+to 2560's **1.8763 / 1.477**, this provides no reason to change the default.
+The experiment is **rejected**; all earlier suggestions to try it are historical.
+Development is closed. Final computational revision:
+**312ed9edee2c17af1a6ba694fa160bafcb7528a7**.
+
+Final preparation audited all seven pages of the 2026-11-29 brief, produced an
+English writeup with the complete hypothesis table and dependency-license
+inventory, and prepared a pinned-commit Kaggle Notebook. No Python service module,
+kernel, scheduler, optimizer or Linux lock file changed from that revision.
+The sole launch change is an explicit native default in run.sh, preventing
+silent auto fallback when NVRTC fails. User-specified diagnostic overrides remain
+possible, but final Notebook execution supplies no backend/token tuning variables.
+
+Local final checks: **43 unit tests passed again**; ordinary `bash run.sh`
+with installed wheels/cached model, no backend/token overrides, selected
+**NativeEngine**, fused norm, compatible SDPA and zero-B shortcut, then completed
+a test job with exactly the two allowed tar members. Local cached startup was
+**22.007 s**, not a new Kaggle cold-start measurement. Static/frozen-source checks
+and a manual production I/O/import audit found no harness/public-seed dependency.
+The original confirmed ZIP remains untouched. New submission artifacts include
+only the documented launcher clarification and documentation, not a new measured
+compute implementation or a claimed additional full official run.
