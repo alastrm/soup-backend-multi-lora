@@ -225,7 +225,8 @@ class SharedEngine:
             for s,index,pos,size in ordered:
                 if len(selected)>=self.max_rows: break
                 if selected and max(size,anchor)/max(1,min(size,anchor))>1.6: continue
-                proposed=max(length,size)*(len(selected)+1)
+                alignment=getattr(self,'pad_multiple',1)
+                proposed=math.ceil(max(length,size)/alignment)*alignment*(len(selected)+1)
                 # A long/r64 row gets the conservative two-row T4 admission limit.
                 max_rank=max([s.spec['lora']['r']]+[q.spec['lora']['r'] for q,_,_ in selected])
                 limit=min(self.budget,2048) if max(length,size)>=768 and max_rank>=32 else self.budget
@@ -238,9 +239,9 @@ class SharedEngine:
             for s,index,pos,size in deferred:
                 max_rank=max([s.spec['lora']['r']]+[q.spec['lora']['r'] for q,_,_ in selected])
                 limit=min(self.budget,2048) if max(length,size)>=768 and max_rank>=32 else self.budget
-                if len(selected)<self.max_rows and max(length,size)*(len(selected)+1)<=limit:
+                if len(selected)<self.max_rows and math.ceil(max(length,size)/getattr(self,'pad_multiple',1))*getattr(self,'pad_multiple',1)*(len(selected)+1)<=limit:
                     selected.append((s,index,s.rows[index])); length=max(length,size); real+=size
-            padded=max(1,length*len(selected))
+            padded=max(1,math.ceil(length/getattr(self,'pad_multiple',1))*getattr(self,'pad_multiple',1)*len(selected))
             score=real*(real/padded)
             if score>best_score: best,best_score=selected,score
         return best
@@ -259,6 +260,8 @@ class SharedEngine:
         # Build on CPU, then transfer each tensor once. All gather indices and
         # token-owner counts are known on CPU: no CUDA nonzero/item in this path.
         length = max(len(row['input_ids']) for _,_,row in selected)
+        alignment=getattr(self,'pad_multiple',1)
+        length=math.ceil(length/alignment)*alignment
         ids = torch.full((len(selected),length), self.pad_id, dtype=torch.long)
         att = torch.zeros_like(ids)
         positions, targets, owners, weights = [], [], [], []
@@ -350,7 +353,8 @@ class SharedEngine:
         if len(touched)>1:
             for name in touched: self.shared_jobs[name] = self.shared_jobs.get(name,0)+1
         self.metrics['real_tokens'] += sum(len(row['input_ids']) for _,_,row in selected)
-        self.metrics['padded_tokens'] += len(selected)*max(len(row['input_ids']) for _,_,row in selected)
+        alignment=getattr(self,'pad_multiple',1)
+        self.metrics['padded_tokens'] += len(selected)*math.ceil(max(len(row['input_ids']) for _,_,row in selected)/alignment)*alignment
         for s,index,_ in selected: s.pending.remove(index)
         results, snapshots = [], []
         for name in touched:
@@ -405,12 +409,36 @@ def worker_main(index,device,model_path,pad_id,artifact_dir,commands,events):
     export_limit=int(float(os.getenv('SOUP_EXPORT_QUEUE_GIB','.5'))*2**30)
     try:
         if device.startswith('cuda'): torch.cuda.set_device(torch.device(device))
-        engine = SharedEngine.load(model_path,device,pad_id=pad_id,artifact_dir=artifact_dir,
+        backend=os.getenv('SOUP_COMPUTE_BACKEND','stable')
+        engine_class=SharedEngine
+        extra={}
+        if backend in {'auto','native','flat','packed'}:
+            from solution.flat import FlatEngine
+            engine_class=FlatEngine
+            if backend!='flat' and device.startswith('cuda'):
+                try:
+                    from solution.cuda_kernels import get_kernels
+                    get_kernels(device)
+                    from solution.native import NativeEngine
+                    engine_class=NativeEngine
+                    extra['fuse_norm']=os.getenv('SOUP_FUSED_NORM','1')=='1'
+                except (OSError,RuntimeError) as exc:
+                    if backend!='auto': raise
+                    import logging
+                    logging.getLogger(__name__).warning('native CUDA unavailable; using flat torch routing: %s',exc)
+            if backend=='packed':
+                from solution.packed import PackedEngine
+                engine_class=PackedEngine
+        elif backend!='stable': raise ValueError('unknown SOUP_COMPUTE_BACKEND')
+        engine = engine_class.load(model_path,device,pad_id=pad_id,artifact_dir=artifact_dir,
             token_budget=int(os.environ['SOUP_MICRO_TOKENS']) if 'SOUP_MICRO_TOKENS' in os.environ else None,
             head_chunk=int(os.getenv('SOUP_HEAD_CHUNK','256')),
-            checkpointing=os.getenv('SOUP_CHECKPOINTING','0')=='1')
+            checkpointing=os.getenv('SOUP_CHECKPOINTING','0')=='1',**extra)
         engine.warmup()
-        events.put({'kind':'ready','worker':index})
+        info={'backend':type(engine).__name__,'fused_norm':bool(extra.get('fuse_norm',False)),
+              'turing_sdpa':getattr(engine,'turing_sdpa',False),'pad_multiple':getattr(engine,'pad_multiple',1),
+              'kernel_target':'compute_75' if type(engine).__name__ in {'NativeEngine','PackedEngine'} else None}
+        events.put({'kind':'ready','worker':index,'metrics':{**engine.metrics,**info}})
     except Exception:
         events.put({'kind':'startup_error','worker':index,'error':traceback.format_exc()}); return
     def export(name,snapshot):
@@ -432,7 +460,7 @@ def worker_main(index,device,model_path,pad_id,artifact_dir,commands,events):
             for name,payload in command:
                 if payload is not None: engine.add(name,payload,resident=False)
             results,snapshots = engine.advance([name for name,_ in command])
-            events.put({'kind':'batch','worker':index,'results':results,'metrics':dict(engine.metrics),
+            events.put({'kind':'batch','worker':index,'results':results,'metrics':{**engine.metrics,**info},
                         'token_budget':engine.budget,'shared_jobs':dict(engine.shared_jobs)})
             for name,snapshot in snapshots:
                 size=sum(v.numel()*v.element_size() for v in snapshot[1].values())

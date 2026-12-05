@@ -94,6 +94,7 @@ class Scheduler:
                     raise RuntimeError(event["error"])
                 if event["kind"] == "ready":
                     warmed.add(event["worker"])
+                    self.worker_metrics[event['worker']]=event.get('metrics',{})
             self.ready = True
             self.thread = threading.Thread(target=self._loop, name="scheduler", daemon=True)
             self.thread.start()

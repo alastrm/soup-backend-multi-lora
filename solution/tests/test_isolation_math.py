@@ -61,7 +61,18 @@ def val_loss(engine,name,rows):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--device',default='cpu')
+    parser.add_argument('--engine',choices=['stable','flat','native','packed'],default='stable')
     args = parser.parse_args()
+    global SharedEngine
+    if args.engine=='native':
+        from solution.native import NativeEngine
+        SharedEngine=NativeEngine
+    elif args.engine=='flat':
+        from solution.flat import FlatEngine
+        SharedEngine=FlatEngine
+    elif args.engine=='packed':
+        from solution.packed import PackedEngine
+        SharedEngine=PackedEngine
     torch.set_num_threads(2)
     with tempfile.TemporaryDirectory() as directory:
         # Compare actual derivatives, not merely exported weights or final status.
@@ -79,6 +90,7 @@ def main():
         # Independent dense single-user loss must produce the same target gradient.
         solo = build(args.device,directory,'secret')
         target = solo.sessions['target']
+        if hasattr(solo,'bind_gradients'): solo.bind_gradients(['target'])
         ids,att,labels = collate(target.rows,0,solo.device)
         with autocast_for(solo.device):
             for module in solo.modules.values(): module.prepare(['target']*len(target.rows))
@@ -118,7 +130,7 @@ def main():
             'device':args.device,'max_gradient_delta_after_garbage':delta,'max_gradient_delta_vs_dense':dense_delta,
             'validation_delta':val_delta,'canary_leakage_delta':canary_delta,'owner_canary_improvement':learned,
             'worlds':observed}
-        out = Path('quick/isolation-math-'+args.device.replace(':','-')+'.json')
+        out = Path('quick/isolation-math-'+args.device.replace(':','-')+('-'+args.engine if args.engine!='stable' else '')+'.json')
         out.parent.mkdir(exist_ok=True)
         out.write_text(json.dumps(report,indent=2),encoding='utf-8')
         print(json.dumps(report,indent=2))
