@@ -77,7 +77,7 @@ def main() -> None:
     output=parser.parse_args().output.resolve()
     if output.suffix.lower()!='.zip':
         raise ValueError('Output must be a .zip archive')
-    if output.name.casefold()=='solution-stable-1.7018.zip':
+    if output.name.casefold().startswith('solution-stable-'):
         raise ValueError('The passed rollback archive is immutable')
     payloads = collect_files()
     temporary = output.with_suffix(".zip.tmp")

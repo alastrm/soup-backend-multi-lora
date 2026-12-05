@@ -656,3 +656,56 @@ byte comparison, no weights/caches/tests/benchmarks. Every packaged Python modul
 was imported successfully from an isolated extracted ZIP with HF offline. The
 default `solution.zip` and `solution-optimized.zip` are byte-identical; the passed
 archive still matches both its SHA256 and the blob in tag `passed-1.7018`.
+
+## Official Kaggle result — 2026-12-05, score 1.8763
+
+The user supplied the complete official **2×Tesla T4** console report and
+confirmed the default **2560-token budget**. This supersedes the local-only
+validation limitation above for the shipped implementation. The agent did not
+access Kaggle or GitHub. No new runtime optimization was made after this report.
+
+- Score / geometric mean: **1.8763**, versus **1.7018**: **+10.25%**.
+- Mean fast p95: **1.477**, versus **2.173**: **32.03% lower**.
+- Startup: **69 s**, versus 62 s; within the 300-second limit.
+- SLA and delivery: **186/186**, **zero missing adapters**.
+- API, quality, isolation and all-four-scenarios gates: **PASS**.
+
+| Scenario | Previous ratio | Official ratio | GPU-hours | Fast p50 / p95 | Batch max wait, s | Quality mean / max delta |
+|---|---:|---:|---:|---:|---:|---:|
+| Steady | 1.5189 | 1.5865 | 0.1385 | 0.81 / 1.30 | 43 | -0.00031841 / +0.02062625 |
+| Burst | 2.6310 | 3.1305 | 0.1557 | 1.23 / 1.90 | 245 | +0.00099509 / +0.02340182 |
+| Hetero | 1.1292 | 1.2132 | 0.1924 | 1.17 / 1.47 | 132 | -0.00299073 / +0.01039230 |
+| Tiny | 1.8587 | 2.0571 | 0.0963 | 0.89 / 1.24 | 52 | -0.00090169 / +0.04216988 |
+
+All 186 adapters were scored, with zero individual quality violations. Canary
+neighbor absolute changes: **0.00117779 / 0.00109744 / 0.00010419**, all passing.
+The owner learned: base loss **7.31375790**, trained loss **1.17369518**.
+Garbage-neighbor delta **0.00013603**, PASS. OOM/overflow counters, Torch version
+and detailed worker/backend stats were not in the supplied log and are not inferred.
+This is an end-to-end result, not an individual-kernel ablation.
+
+The exact last-delivered ZIP from runtime source commit **312ed9e** is preserved
+as **solution-stable-1.8763.zip**, **70,507 bytes**, SHA256
+`a48ab8c79422a6febf08172b465545390536beea27fd216ead48a747d60764ef`.
+It is associated with the user's report as the last supplied archive; a remote
+Kaggle hash was not supplied. Local tag **passed-1.8763** preserves the result and
+rollback archive. The older passed-1.7018 checkpoint remains unchanged. Refreshed
+delivery archives differ from this immutable copy only in README/EXPERIMENTS.
+
+| Follow-up hypothesis | Evidence | Decision |
+|---|---|---|
+| Native/flat/norm/SDPA optimizations improve actual T4 scoring. | Official score 1.7018 → 1.8763 with all gates and all adapters passing. | Accepted end-to-end; per-component attribution remains unmeasured. |
+| Hetero must remain the largest opportunity because its ratio is smallest. | Public release-span analysis leaves ~12.27 s tail, versus ~26.79 s Steady and ~17.14 s Tiny. | Rejected as a prioritization rule; examine arrival-limited headroom. |
+| Increase the default token budget to 3840 immediately. | Only local workload-dependent budget results exist; this Kaggle run used 2560. | Not adopted; 3840 remains an optional controlled experiment. |
+
+From rounded GPU-hours and the local public reference, approximate current
+makespans/tails are Steady **249.30/26.79 s**, Burst **280.26/5.26 s**, Hetero
+**346.32/12.27 s**, Tiny **173.34/17.14 s**. Release-only geometric ceiling is
+about **2.009**, leaving at most ~**7.1%** further score headroom on this public
+schedule even with zero training latency. This is not a hidden-seed bound.
+The harness's `batch_max_wait_s` includes arrival-to-completion service time;
+it must not be interpreted as pure queue waiting or GPU idle time.
+
+Structured official evidence: `solution/benchmarks/kaggle-1.8763.json` (excluded
+from the service ZIP). Runtime code and dependencies are unchanged; the retained
+local 43-test regression and the user's official run remain the validation basis.

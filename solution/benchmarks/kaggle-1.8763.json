@@ -1,0 +1,171 @@
+{
+  "date": "2026-12-05",
+  "provenance": "Official Kaggle harness console log supplied by user; not run by local agent",
+  "platform": "Kaggle 2xTesla T4",
+  "contest_version": "2026-11-29",
+  "score": 1.8763,
+  "geo_mean_ratio": 1.8763,
+  "tiebreak_fast_p95": 1.477,
+  "startup_s": 69,
+  "total_jobs": 186,
+  "delivered": 186,
+  "not_delivered": 0,
+  "gates": {
+    "api": true,
+    "quality": true,
+    "isolation": true,
+    "all_four_scenarios": true
+  },
+  "configuration": {
+    "token_budget": 2560,
+    "token_budget_confirmed_by_user": true,
+    "worker_stats_not_supplied": true
+  },
+  "source": {
+    "code_commit": "312ed9e",
+    "shipped_archive": "solution-optimized.zip",
+    "preserved_archive": "solution-stable-1.8763.zip",
+    "archive_bytes": 70507,
+    "archive_sha256": "a48ab8c79422a6febf08172b465545390536beea27fd216ead48a747d60764ef",
+    "archive_association": "Last delivered archive; remote Kaggle hash not supplied"
+  },
+  "scenarios": {
+    "steady": {
+      "n_jobs": 40,
+      "in_sla": 40,
+      "done": 40,
+      "gpu_hours": 0.1385,
+      "ratio": 1.5865,
+      "fast_p50": 0.81,
+      "fast_p95": 1.3,
+      "batch_max_wait_s": 43,
+      "quality": {
+        "mean_delta": -0.0003184069429977759,
+        "max_delta": 0.020626252901822184,
+        "n_scored": 40,
+        "n_over_max": 0,
+        "pass": true
+      },
+      "comparison": {
+        "previous_ratio": 1.5189,
+        "ratio_gain_pct": 4.450589242214775,
+        "previous_gpu_hours": 0.1446,
+        "gpu_hours_reduction_pct": 4.218533886583675
+      },
+      "public_release_analysis": {
+        "arrival_span_s": 222.51,
+        "approx_makespan_s": 249.3,
+        "approx_tail_s": 26.79000000000002,
+        "release_only_ratio_upper": 1.777513145476608
+      }
+    },
+    "burst": {
+      "n_jobs": 56,
+      "in_sla": 56,
+      "done": 56,
+      "gpu_hours": 0.1557,
+      "ratio": 3.1305,
+      "fast_p50": 1.23,
+      "fast_p95": 1.9,
+      "batch_max_wait_s": 245,
+      "quality": {
+        "mean_delta": 0.0009950901412710564,
+        "max_delta": 0.02340182446051342,
+        "n_scored": 56,
+        "n_over_max": 0,
+        "pass": true
+      },
+      "comparison": {
+        "previous_ratio": 2.631,
+        "ratio_gain_pct": 18.985176738882558,
+        "previous_gpu_hours": 0.1852,
+        "gpu_hours_reduction_pct": 15.928725701943847
+      },
+      "public_release_analysis": {
+        "arrival_span_s": 275.0,
+        "approx_makespan_s": 280.26,
+        "approx_tail_s": 5.259999999999991,
+        "release_only_ratio_upper": 3.1903779272727273
+      }
+    },
+    "hetero": {
+      "n_jobs": 30,
+      "in_sla": 30,
+      "done": 30,
+      "gpu_hours": 0.1924,
+      "ratio": 1.2132,
+      "fast_p50": 1.17,
+      "fast_p95": 1.47,
+      "batch_max_wait_s": 132,
+      "quality": {
+        "mean_delta": -0.0029907290438451603,
+        "max_delta": 0.010392304792903762,
+        "n_scored": 30,
+        "n_over_max": 0,
+        "pass": true
+      },
+      "comparison": {
+        "previous_ratio": 1.1292,
+        "ratio_gain_pct": 7.438894792773643,
+        "previous_gpu_hours": 0.2068,
+        "gpu_hours_reduction_pct": 6.963249516441017
+      },
+      "public_release_analysis": {
+        "arrival_span_s": 334.052,
+        "approx_makespan_s": 346.32,
+        "approx_tail_s": 12.267999999999972,
+        "release_only_ratio_upper": 1.2577545531833367
+      }
+    },
+    "tiny": {
+      "n_jobs": 60,
+      "in_sla": 60,
+      "done": 60,
+      "gpu_hours": 0.0963,
+      "ratio": 2.0571,
+      "fast_p50": 0.89,
+      "fast_p95": 1.24,
+      "batch_max_wait_s": 52,
+      "quality": {
+        "mean_delta": -0.000901690396490055,
+        "max_delta": 0.042169882147513604,
+        "n_scored": 60,
+        "n_over_max": 0,
+        "pass": true
+      },
+      "comparison": {
+        "previous_ratio": 1.8587,
+        "ratio_gain_pct": 10.674127078065322,
+        "previous_gpu_hours": 0.1066,
+        "gpu_hours_reduction_pct": 9.662288930581619
+      },
+      "public_release_analysis": {
+        "arrival_span_s": 156.205,
+        "approx_makespan_s": 173.34,
+        "approx_tail_s": 17.13499999999999,
+        "release_only_ratio_upper": 2.282754802983259
+      }
+    }
+  },
+  "isolation": {
+    "garbage_delta": 0.00013603020867214433,
+    "canary_absolute_deltas": [
+      0.0011777877807617188,
+      0.0010974407196044922,
+      0.00010418891906738281
+    ],
+    "owner_base_loss": 7.31375789642334,
+    "owner_trained_loss": 1.1736951768398285,
+    "owner_learned": true,
+    "pass": true
+  },
+  "comparison": {
+    "previous_score": 1.7018,
+    "score_gain_pct": 10.2538488659067,
+    "previous_fast_p95": 2.173,
+    "fast_p95_reduction_pct": 32.02945236999539,
+    "previous_startup_s": 62
+  },
+  "analysis_caveat": "Release limits use local public reference and rounded user GPU-hours, not a hidden-seed bound; no per-component ablation or kernel timings supplied.",
+  "public_release_only_geo_upper": 2.0087575826363566
+}
